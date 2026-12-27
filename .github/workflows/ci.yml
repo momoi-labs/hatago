@@ -29,14 +29,15 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - uses: ./.github/actions/rust-toolchain
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          version: v2.20.7
+          args: check
       - run: npm ci && npm run test:release
       - run: |
           python3 scripts/ci-ws-cache.test.py
           python3 scripts/ci-rust-test.test.py
-      - uses: goreleaser/goreleaser-action@v7
-        with:
-          version: v2.20.2
-          args: check
 
   s6-bundle:
     runs-on: ubuntu-latest

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,6 +21,7 @@ function fixture(t) {
   const prebuilt = join(cwd, "downloaded binaries");
   return {
     cwd,
+    prebuilt,
     artifact(target, mode = 0o755) {
       const directory = join(prebuilt, target);
       mkdirSync(directory, { recursive: true });
@@ -130,4 +131,52 @@ test("rejects unknown targets and an unset artifact directory", (t) => {
   const f = fixture(t);
   assert.notEqual(f.run("unknown-target").status, 0);
   assert.notEqual(f.run(targets[0], "").status, 0);
+});
+
+test("both GoReleaser builds select the self-host workspace package", () => {
+  const config = readFileSync(new URL("../.goreleaser.yml", import.meta.url), "utf8");
+  const builds = config.split(/^builds:\n/m)[1].split(/^\S/m)[0].split(/^  - id: /m);
+  for (const id of ["linux", "macos"]) {
+    const build = builds.find((block) => block.startsWith(`${id}\n`));
+    assert.ok(build, `missing ${id} build`);
+    const flags = build.match(/^    flags: \[(.+)\]/m)?.[1].split(/,\s*/);
+    assert.ok(flags?.includes("--package=self-host"), `missing package flag for ${id}`);
+  }
+});
+
+test("GoReleaser packages a snapshot from all four prebuilt targets", (t) => {
+  const f = fixture(t);
+  for (const target of targets) f.artifact(target);
+  for (const path of [
+    ".goreleaser.yml", "Cargo.toml", "crates/console-assets/Cargo.toml", "LICENSE",
+    "scripts/release-cargo.sh", "scripts/release-s6.sh", "assets/linux/postinstall.sh",
+  ]) {
+    cpSync(new URL(`../${path}`, import.meta.url), join(f.cwd, path));
+  }
+  const result = spawnSync("goreleaser", ["release", "--snapshot", "--clean", "--skip=validate,publish"], {
+    cwd: f.cwd,
+    encoding: "utf8",
+    env: { ...process.env, SELF_HOST_PREBUILT_DIR: f.prebuilt },
+  });
+  if (result.error?.code === "ENOENT" && process.env.CI === undefined) {
+    return t.skip("goreleaser is not installed");
+  }
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const dist = join(f.cwd, "dist");
+  const files = readdirSync(dist);
+  const archives = targets.map((target) => `self-host_snapshot_${target}.tar.gz`);
+  assert.deepEqual(files.filter((name) => name.endsWith(".tar.gz")).sort(), archives.sort());
+  for (const suffix of [".deb", ".rpm", ".pkg.tar.zst"]) {
+    const packages = files.filter((name) => name.endsWith(suffix));
+    assert.equal(packages.length, 2, `expected two ${suffix} packages`);
+  }
+  for (const path of [
+    "checksums.txt",
+    "aur/self-host-bin.pkgbuild",
+    "aur/self-host-bin.srcinfo",
+    "homebrew/Casks/self-host.rb",
+  ]) {
+    assert.ok(statSync(join(dist, path)).size > 0, `empty ${path}`);
+  }
 });

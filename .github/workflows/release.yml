@@ -188,7 +188,7 @@ jobs:
       - uses: goreleaser/goreleaser-action@v7
         if: needs.plan.outputs.partial != 'true'
         with:
-          version: v2.20.2
+          version: v2.20.7
           args: release --clean ${{ env.VERSION == 'snapshot' && '--snapshot' || '--release-notes=release-notes.md' }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
