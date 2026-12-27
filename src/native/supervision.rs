@@ -370,7 +370,16 @@ pub(crate) mod host {
     }
 
     pub(crate) fn write(path: &Path, content: &[u8], mode: u32) -> Result<()> {
-        protected(path.parent().context("file needs a parent")?)?;
+        write_checked(path, content, mode, protected)
+    }
+
+    fn write_checked(
+        path: &Path,
+        content: &[u8],
+        mode: u32,
+        check_protected: impl Fn(&Path) -> Result<()>,
+    ) -> Result<()> {
+        check_protected(path.parent().context("file needs a parent")?)?;
         // A stale temporary file after power loss must not block the next boot.
         let temporary = path.with_extension(format!("new-{}", rand::random::<u64>()));
         let mut file = OpenOptions::new()
@@ -390,6 +399,177 @@ pub(crate) mod host {
         }
         result?;
         Ok(())
+    }
+
+    fn write_if_changed_checked(
+        path: &Path,
+        content: &[u8],
+        mode: u32,
+        check_protected: impl Fn(&Path) -> Result<()>,
+    ) -> Result<bool> {
+        if check_protected(path).is_ok()
+            && let Ok(metadata) = fs::symlink_metadata(path)
+            && !metadata.file_type().is_symlink()
+            && metadata.mode() & 0o7777 == mode
+            && fs::read(path).ok().as_deref() == Some(content)
+        {
+            return Ok(false);
+        }
+        write_checked(path, content, mode, check_protected)?;
+        Ok(true)
+    }
+
+    pub(crate) fn protected_executable(path: &Path) -> Result<()> {
+        protected(path)?;
+        ensure_executable_file(path)
+    }
+
+    pub(crate) fn ensure_executable_file(path: &Path) -> Result<()> {
+        let metadata = fs::symlink_metadata(path)
+            .with_context(|| format!("inspect executable path {}", path.display()))?;
+        if !metadata.file_type().is_file() || metadata.mode() & 0o111 == 0 {
+            bail!("{} must be an executable file", path.display());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn refresh_service_scripts(
+        root: &Path,
+        service_id: &str,
+        binary: &Path,
+    ) -> Result<bool> {
+        require_root()?;
+        protected_executable(binary)?;
+        let setlock = tool("s6-setlock")?;
+        let s6_log = tool("s6-log")?;
+        refresh_service_scripts_checked(root, service_id, binary, &setlock, &s6_log, protected)
+    }
+
+    pub(crate) fn refresh_service_scripts_checked(
+        root: &Path,
+        service_id: &str,
+        binary: &Path,
+        s6_setlock: &Path,
+        s6_log: &Path,
+        check_protected: impl Fn(&Path) -> Result<()> + Copy,
+    ) -> Result<bool> {
+        validate_service_id(service_id)?;
+        let service = root.join("services").join(service_id);
+        check_protected(&service)?;
+        let definition_path = service.join("data/definition.json");
+        check_protected(&definition_path)?;
+        let mut stored: StoredService = serde_json::from_slice(&fs::read(&definition_path)?)?;
+        let expected = stored.definition.service_id();
+        if service.file_name().and_then(|p| p.to_str()) != Some(expected.as_str()) {
+            bail!("service directory does not match the Application id");
+        }
+        let mut changed = false;
+        let run_script = render_run_script(s6_setlock, binary, &service);
+        changed |= write_if_changed_checked(
+            &service.join("run"),
+            run_script.as_bytes(),
+            0o700,
+            check_protected,
+        )?;
+        let finish_script = render_finish_script(binary, &service);
+        changed |= write_if_changed_checked(
+            &service.join("finish"),
+            finish_script.as_bytes(),
+            0o700,
+            check_protected,
+        )?;
+        let log_dir = service.join("log");
+        if fs::symlink_metadata(&log_dir).is_ok_and(|meta| meta.file_type().is_dir()) {
+            let logs_root = root.join("logs");
+            if !logs_root.exists() {
+                check_protected(root)?;
+                fs::create_dir(&logs_root)?;
+                fs::set_permissions(&logs_root, fs::Permissions::from_mode(0o700))?;
+            }
+            check_protected(&logs_root)?;
+            let logs = logs_root.join(service_id);
+            if !logs.exists() {
+                fs::create_dir(&logs)?;
+                fs::set_permissions(&logs, fs::Permissions::from_mode(0o700))?;
+            }
+            check_protected(&logs)?;
+            let log_script = render_log_script(s6_log, &logs);
+            changed |= write_if_changed_checked(
+                &log_dir.join("run"),
+                log_script.as_bytes(),
+                0o700,
+                check_protected,
+            )?;
+        }
+        if rewrite_worker_binary(&mut stored.definition.command, binary) {
+            write_checked(
+                &definition_path,
+                &serde_json::to_vec(&stored)?,
+                0o600,
+                check_protected,
+            )?;
+            changed = true;
+        }
+        Ok(changed)
+    }
+
+    pub(crate) fn refresh_all_services(root: &Path, binary: &Path) -> Result<Vec<String>> {
+        require_root()?;
+        protected_executable(binary)?;
+        let setlock = tool("s6-setlock")?;
+        let s6_log = tool("s6-log")?;
+        refresh_all_services_checked(root, binary, &setlock, &s6_log, protected)
+    }
+
+    pub(crate) fn refresh_all_services_checked(
+        root: &Path,
+        binary: &Path,
+        s6_setlock: &Path,
+        s6_log: &Path,
+        check_protected: impl Fn(&Path) -> Result<()> + Copy,
+    ) -> Result<Vec<String>> {
+        let services = root.join("services");
+        if !services.exists() {
+            return Ok(Vec::new());
+        }
+        check_protected(&services)?;
+        let mut refreshed = Vec::new();
+        for entry in fs::read_dir(&services)? {
+            let entry = entry?;
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if name.starts_with('.') || validate_service_id(&name).is_err() {
+                continue;
+            }
+            let path = entry.path();
+            if !fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_dir()) {
+                continue;
+            }
+            if !path.join("data/definition.json").exists() {
+                continue;
+            }
+            match refresh_service_scripts_checked(
+                root,
+                &name,
+                binary,
+                s6_setlock,
+                s6_log,
+                check_protected,
+            ) {
+                Ok(true) => refreshed.push(name),
+                Ok(false) => (),
+                Err(error) => {
+                    tracing::warn!(
+                        service = %name,
+                        error = %format!("{error:#}"),
+                        "failed to refresh native service scripts"
+                    );
+                }
+            }
+        }
+        refreshed.sort();
+        Ok(refreshed)
     }
 
     pub(crate) fn tool(name: &str) -> Result<PathBuf> {
@@ -713,7 +893,8 @@ pub(crate) mod host {
 
     pub fn boot_scan(root: &Path) -> Result<()> {
         require_root()?;
-        protected(&std::env::current_exe()?)?;
+        let binary = std::env::current_exe()?;
+        protected_executable(&binary)?;
         for name in [
             "s6-svscan",
             "s6-supervise",
@@ -732,6 +913,12 @@ pub(crate) mod host {
         }
         directory(root, 0o700)?;
         directory(&root.join("services"), 0o700)?;
+        if let Err(error) = refresh_all_services(root, &binary) {
+            tracing::warn!(
+                error = %format!("{error:#}"),
+                "failed to refresh native service scripts on boot"
+            );
+        }
         #[cfg(target_os = "linux")]
         {
             // Move the supervisor into a leaf before enabling domain controllers.
@@ -778,7 +965,7 @@ impl Supervisor {
     pub fn connect(root: PathBuf, binary: PathBuf) -> Result<Self> {
         host::require_root()?;
         host::protected(&root)?;
-        host::protected(&binary)?;
+        host::protected_executable(&binary)?;
         for name in [
             "s6-svscanctl",
             "s6-svc",
@@ -851,7 +1038,7 @@ impl Supervisor {
     pub fn connect(root: PathBuf, binary: PathBuf, cgroup_root: CgroupRoot) -> Result<Self> {
         host::require_root()?;
         host::protected(&root)?;
-        host::protected(&binary)?;
+        host::protected_executable(&binary)?;
         if !cgroup_root.path().join("cgroup.kill").exists() {
             bail!(
                 "delegated cgroup lacks cgroup.kill; native supervision requires a kernel that supports whole-tree teardown"
@@ -944,7 +1131,18 @@ impl Supervisor {
             &serde_json::to_vec(&stored)?,
             0o600,
         )?;
+        host::refresh_service_scripts(&self.root, &service_id, &self.binary)?;
         Ok(())
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub fn refresh_services(&self) -> Result<Vec<String>> {
+        host::refresh_all_services(&self.root, &self.binary)
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    pub fn refresh_services(&self) -> Result<Vec<String>> {
+        bail!("native supervision requires Linux or macOS")
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -1096,28 +1294,10 @@ impl Supervisor {
             &serde_json::to_vec(&stored)?,
             0o600,
         )?;
-        for (name, action) in [("run", "native-run"), ("finish", "native-finish")] {
-            let lock = if action == "native-run" {
-                format!(
-                    "{} -d 4 {} ",
-                    quote(&host::tool("s6-setlock")?),
-                    quote(&service.join("data/runner-lock"))
-                )
-            } else {
-                String::new()
-            };
-            let suffix = if cfg!(target_os = "macos") && action == "native-finish" {
-                " --process-group \"$4\""
-            } else {
-                ""
-            };
-            let script = format!(
-                "#!/bin/sh\nexec 2>&1\nexec {lock}{} {action} --service {}{suffix}\n",
-                quote(&self.binary),
-                quote(&service)
-            );
-            host::write(&staging.join(name), script.as_bytes(), 0o700)?;
-        }
+        let run_script = render_run_script(&host::tool("s6-setlock")?, &self.binary, &service);
+        host::write(&staging.join("run"), run_script.as_bytes(), 0o700)?;
+        let finish_script = render_finish_script(&self.binary, &service);
+        host::write(&staging.join("finish"), finish_script.as_bytes(), 0o700)?;
         for (name, value) in [
             ("down", ""),
             ("notification-fd", "3\n"),
@@ -1136,11 +1316,7 @@ impl Supervisor {
         host::directory(&self.root.join("logs"), 0o700)?;
         let logs = self.root.join("logs").join(&service_id);
         host::directory(&logs, 0o700)?;
-        let logger = format!(
-            "#!/bin/sh\numask 077\nexec {} -b n10 s1048576 T {}\n",
-            quote(&host::tool("s6-log")?),
-            quote(&logs)
-        );
+        let logger = render_log_script(&host::tool("s6-log")?, &logs);
         host::write(&staging.join("log/run"), logger.as_bytes(), 0o700)?;
         fs::rename(staging, service)?;
         fs::File::open(&services)?.sync_all()?;
@@ -1165,9 +1341,16 @@ impl Supervisor {
             if service.join("data/preparing").exists() {
                 bail!("native setup was interrupted; reapply the Application configuration");
             }
+            host::refresh_service_scripts(&self.root, id, &self.binary)?;
             let stored: StoredService =
                 serde_json::from_slice(&std::fs::read(service.join("data/definition.json"))?)?;
             host::require_environment(&service, &stored.definition)?;
+        } else if let Err(error) = host::refresh_service_scripts(&self.root, id, &self.binary) {
+            tracing::warn!(
+                service = %id,
+                error = %format!("{error:#}"),
+                "failed to refresh native service scripts before stop"
+            );
         }
         let deadline = std::time::Instant::now() + timeout;
         while host::run_tool("s6-svok", &[service.as_os_str()]).is_err() {
@@ -1282,7 +1465,9 @@ impl Supervisor {
             &service.join("data/definition.json"),
             &serde_json::to_vec(&stored)?,
             0o600,
-        )
+        )?;
+        host::refresh_service_scripts(&self.root, &service_id, &self.binary)?;
+        Ok(())
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -1331,6 +1516,59 @@ impl Supervisor {
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
 fn quote(path: &Path) -> String {
     format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"))
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+fn render_run_script(s6_setlock: &Path, binary: &Path, service: &Path) -> String {
+    format!(
+        "#!/bin/sh\nexec 2>&1\nexec {} -d 4 {} {} native-run --service {}\n",
+        quote(s6_setlock),
+        quote(&service.join("data/runner-lock")),
+        quote(binary),
+        quote(service)
+    )
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+fn render_finish_script(binary: &Path, service: &Path) -> String {
+    let suffix = if cfg!(target_os = "macos") {
+        " --process-group \"$4\""
+    } else {
+        ""
+    };
+    format!(
+        "#!/bin/sh\nexec 2>&1\nexec {} native-finish --service {}{suffix}\n",
+        quote(binary),
+        quote(service)
+    )
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+fn render_log_script(s6_log: &Path, logs: &Path) -> String {
+    format!(
+        "#!/bin/sh\numask 077\nexec {} -b n10 s1048576 T {}\n",
+        quote(s6_log),
+        quote(logs)
+    )
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+fn rewrite_worker_binary(command: &mut [String], binary: &Path) -> bool {
+    let Some(program) = command.first() else {
+        return false;
+    };
+    if command.get(1).map(String::as_str) != Some("native-worker-run") {
+        return false;
+    }
+    if Path::new(program).file_name() != Some(std::ffi::OsStr::new("self-host")) {
+        return false;
+    }
+    let next = binary.display().to_string();
+    if program == &next {
+        return false;
+    }
+    command[0] = next;
+    true
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -1526,5 +1764,220 @@ mod tests {
         a.slot = None;
         b.command.pop();
         assert!(!a.config_matches(&b));
+    }
+
+    #[test]
+    fn service_scripts_render_for_non_usr_local_binary_path() {
+        let service = Path::new("/var/lib/self-host/native/services/app1");
+        let binary = Path::new("/usr/bin/self-host");
+        let run = render_run_script(
+            Path::new("/usr/libexec/self-host/s6/s6-setlock"),
+            binary,
+            service,
+        );
+        assert_eq!(
+            run,
+            "#!/bin/sh\nexec 2>&1\nexec '/usr/libexec/self-host/s6/s6-setlock' -d 4 '/var/lib/self-host/native/services/app1/data/runner-lock' '/usr/bin/self-host' native-run --service '/var/lib/self-host/native/services/app1'\n"
+        );
+        let finish = render_finish_script(binary, service);
+        let expected_suffix = if cfg!(target_os = "macos") {
+            " --process-group \"$4\""
+        } else {
+            ""
+        };
+        assert_eq!(
+            finish,
+            format!(
+                "#!/bin/sh\nexec 2>&1\nexec '/usr/bin/self-host' native-finish --service '/var/lib/self-host/native/services/app1'{expected_suffix}\n"
+            )
+        );
+        let logger = render_log_script(
+            Path::new("/usr/libexec/self-host/s6/s6-log"),
+            Path::new("/var/lib/self-host/native/logs/app1"),
+        );
+        assert_eq!(
+            logger,
+            "#!/bin/sh\numask 077\nexec '/usr/libexec/self-host/s6/s6-log' -b n10 s1048576 T '/var/lib/self-host/native/logs/app1'\n"
+        );
+    }
+
+    #[test]
+    fn rewrite_worker_binary_updates_only_stale_self_host_workers() {
+        let next = Path::new("/usr/bin/self-host");
+        let mut worker = vec![
+            "/usr/local/bin/self-host".into(),
+            "native-worker-run".into(),
+            "--port".into(),
+            "8080".into(),
+        ];
+        assert!(rewrite_worker_binary(&mut worker, next));
+        assert_eq!(worker[0], "/usr/bin/self-host");
+        assert!(!rewrite_worker_binary(&mut worker, next));
+
+        let mut regular = vec!["/usr/bin/node".into(), "server.js".into()];
+        assert!(!rewrite_worker_binary(&mut regular, next));
+        assert_eq!(regular[0], "/usr/bin/node");
+
+        let mut other_cmd = vec!["/usr/local/bin/self-host".into(), "serve".into()];
+        assert!(!rewrite_worker_binary(&mut other_cmd, next));
+        assert_eq!(other_cmd[0], "/usr/local/bin/self-host");
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn refresh_all_services_rewrites_stale_scripts_and_is_idempotent() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = std::env::temp_dir().join(format!(
+            "self-host-refresh-test-{}-{}",
+            std::process::id(),
+            rand::random::<u64>()
+        ));
+        let services = root.join("services");
+        std::fs::create_dir_all(services.join(".s6-svscan")).unwrap();
+        std::fs::create_dir_all(services.join(".removed-old")).unwrap();
+        std::fs::create_dir_all(services.join("incomplete")).unwrap();
+
+        let make_service = |id: &str, command: Vec<String>| {
+            let service = services.join(id);
+            std::fs::create_dir_all(service.join("data")).unwrap();
+            std::fs::create_dir_all(service.join("log")).unwrap();
+            let stored = StoredService {
+                definition: ServiceDefinition {
+                    application_id: id.into(),
+                    account: format!("sf-app-{id}"),
+                    command,
+                    working_dir: PathBuf::from(format!("/var/lib/self-host/native-data/{id}")),
+                    environment: vec![],
+                    limits: ResourceLimits::NONE,
+                    recipe: Default::default(),
+                    git_build: None,
+                    build_binary: None,
+                    readiness: None,
+                    startup_timeout_ms: 15000,
+                    stop_grace_ms: 1000,
+                    slot: None,
+                    replicas: Some(1),
+                    slot_dir: None,
+                },
+                #[cfg(target_os = "linux")]
+                cgroup_root: PathBuf::from("/sys/fs/cgroup/self-host"),
+            };
+            std::fs::write(
+                service.join("data/definition.json"),
+                serde_json::to_vec(&stored).unwrap(),
+            )
+            .unwrap();
+            let old_binary = Path::new("/usr/local/bin/self-host");
+            std::fs::write(
+                service.join("run"),
+                render_run_script(Path::new("/usr/bin/s6-setlock"), old_binary, &service),
+            )
+            .unwrap();
+            std::fs::write(
+                service.join("finish"),
+                render_finish_script(old_binary, &service),
+            )
+            .unwrap();
+            std::fs::write(
+                service.join("log/run"),
+                render_log_script(Path::new("/usr/bin/s6-log"), &root.join("logs").join(id)),
+            )
+            .unwrap();
+            service
+        };
+
+        let app1 = make_service("app1", vec!["/bin/sleep".into(), "30".into()]);
+        let worker1 = make_service(
+            "worker1",
+            vec![
+                "/usr/local/bin/self-host".into(),
+                "native-worker-run".into(),
+                "--port".into(),
+                "8080".into(),
+            ],
+        );
+
+        let new_binary = Path::new("/usr/bin/self-host");
+        let new_setlock = Path::new("/usr/libexec/self-host/s6/s6-setlock");
+        let new_log = Path::new("/usr/libexec/self-host/s6/s6-log");
+
+        let refreshed =
+            host::refresh_all_services_checked(&root, new_binary, new_setlock, new_log, |_| Ok(()))
+                .unwrap();
+        assert_eq!(refreshed, vec!["app1", "worker1"]);
+
+        for (id, service) in [("app1", &app1), ("worker1", &worker1)] {
+            let run = std::fs::read_to_string(service.join("run")).unwrap();
+            assert!(run.contains("'/usr/bin/self-host' native-run"));
+            assert!(run.contains("'/usr/libexec/self-host/s6/s6-setlock'"));
+            assert!(!run.contains("/usr/local/bin/self-host"));
+            assert_eq!(
+                std::fs::metadata(service.join("run"))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o700
+            );
+
+            let finish = std::fs::read_to_string(service.join("finish")).unwrap();
+            assert!(finish.contains("'/usr/bin/self-host' native-finish"));
+            assert!(!finish.contains("/usr/local/bin/self-host"));
+            assert_eq!(
+                std::fs::metadata(service.join("finish"))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o700
+            );
+
+            let log_run = std::fs::read_to_string(service.join("log/run")).unwrap();
+            assert!(log_run.contains("'/usr/libexec/self-host/s6/s6-log'"));
+            assert!(root.join("logs").join(id).is_dir());
+        }
+
+        let app1_stored: StoredService =
+            serde_json::from_slice(&std::fs::read(app1.join("data/definition.json")).unwrap())
+                .unwrap();
+        assert_eq!(app1_stored.definition.command, vec!["/bin/sleep", "30"]);
+
+        let worker1_stored: StoredService =
+            serde_json::from_slice(&std::fs::read(worker1.join("data/definition.json")).unwrap())
+                .unwrap();
+        assert_eq!(worker1_stored.definition.command[0], "/usr/bin/self-host");
+
+        let second =
+            host::refresh_all_services_checked(&root, new_binary, new_setlock, new_log, |_| Ok(()))
+                .unwrap();
+        assert!(second.is_empty());
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn executable_check_rejects_directories_and_non_executable_files() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!(
+            "self-host-exec-test-{}-{}",
+            std::process::id(),
+            rand::random::<u64>()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let non_exec = dir.join("not-executable");
+        std::fs::write(&non_exec, b"#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&non_exec, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let exec = dir.join("executable");
+        std::fs::write(&exec, b"#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&exec, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert!(host::ensure_executable_file(&dir).is_err());
+        assert!(host::ensure_executable_file(&non_exec).is_err());
+        host::ensure_executable_file(&exec).unwrap();
+
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
