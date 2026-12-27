@@ -303,8 +303,6 @@ fn supervision_refreshes_stale_service_scripts_when_binary_moves() {
     let status = fixture.supervisor.status("fixture").unwrap();
     assert!(status.running && status.ready && status.intended_running);
 
-    // Move the self-host binary to a new protected path (like moving from
-    // /usr/local/bin/self-host to /usr/bin/self-host) and remove the old one.
     let old_binary = fixture.root.join("self-host");
     let moved_dir = fixture.root.join("usr-bin");
     fs::create_dir(&moved_dir).unwrap();
@@ -314,8 +312,6 @@ fn supervision_refreshes_stale_service_scripts_when_binary_moves() {
     fs::set_permissions(&moved_binary, fs::Permissions::from_mode(0o755)).unwrap();
     fs::remove_file(&old_binary).unwrap();
 
-    // Connecting to a missing binary, directory, or non-executable file fails,
-    // while connecting to the new protected executable binary succeeds.
     assert!(
         Supervisor::connect(
             fixture.root.clone(),
@@ -357,12 +353,17 @@ fn supervision_refreshes_stale_service_scripts_when_binary_moves() {
             .contains(&old_binary.display().to_string())
     );
 
-    // Refresh updates run and finish scripts atomically without disturbing the
-    // running service, and subsequent refreshes are no-ops.
+    let runner_pid = status.runner_pid;
+    let starts_before = count(&fixture.home.join("starts"));
     assert_eq!(
         fixture.supervisor.refresh_services().unwrap(),
         vec!["fixture"]
     );
+    assert_eq!(
+        fixture.supervisor.status("fixture").unwrap().runner_pid,
+        runner_pid
+    );
+    assert_eq!(count(&fixture.home.join("starts")), starts_before);
     assert!(fixture.supervisor.refresh_services().unwrap().is_empty());
     for name in ["run", "finish"] {
         let script = fs::read_to_string(service.join(name)).unwrap();
@@ -373,10 +374,8 @@ fn supervision_refreshes_stale_service_scripts_when_binary_moves() {
         assert_eq!(metadata.mode() & 0o777, 0o700);
     }
 
-    // Restarting after the move uses the refreshed run/finish scripts cleanly.
-    let before = count(&fixture.home.join("starts"));
     fixture.supervisor.restart("fixture", WAIT).unwrap();
     let status = fixture.supervisor.status("fixture").unwrap();
     assert!(status.running && status.ready && status.intended_running);
-    assert!(count(&fixture.home.join("starts")) > before);
+    assert!(count(&fixture.home.join("starts")) > starts_before);
 }
