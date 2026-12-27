@@ -52,6 +52,7 @@ runs:
           python3 scripts/ci-rust-test.py
         fi
     - name: Pack workspace artifacts
+      id: pack
       if: steps.workspace.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
       shell: bash
       env:
@@ -60,7 +61,7 @@ runs:
         ENV_LOCK_HASH: ${{ steps.keys.outputs.env_lock_hash }}
       run: python3 scripts/ci-ws-cache.py pack --profile "$PROFILE" --target "$TARGET"
     - uses: actions/cache/save@v4
-      if: steps.workspace.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
+      if: steps.pack.outputs.packed == 'true' && steps.workspace.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
       with:
         path: ${{ env.WS_CACHE_DIR }}
         key: ${{ steps.workspace.outputs.cache-primary-key }}

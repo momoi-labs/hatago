@@ -73,6 +73,8 @@ def artifacts(root, profile):
     if profile == "debug":
         names.update(p.stem.replace("-", "_") for p in Path("tests").glob("*.rs"))
         yield from (root / "examples").glob("*")
+    for package in ("self-host", "self-host-console-assets"):
+        yield from (root / "build" / package).rglob("*")
     for folder in (root / ".fingerprint").glob("self-host-*"):
         yield from folder.glob("*")
     for path in (root / "deps").glob("*"):
@@ -95,8 +97,13 @@ def pack(profile, target):
             stage(path, files / rel)
             entries.append(str(rel))
             size += path.stat().st_size
+    if "GITHUB_OUTPUT" in os.environ:
+        with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+            print("packed=true" if entries else "packed=false", file=output)
     if not entries:
-        raise SystemExit("No workspace artifacts to pack")
+        (cache / "manifest.json").unlink(missing_ok=True)
+        print("No workspace artifacts to pack, skipping workspace cache")
+        return
     manifest = {
         "version": 2,
         "profile": profile,
