@@ -1,6 +1,7 @@
 import importlib
 import json
 import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -72,6 +73,44 @@ class Tests(unittest.TestCase):
                 self.assertGreater(Path(name).stat().st_mtime, 200)
                 continue
             self.assertEqual(Path(name).stat().st_mtime, 100)
+
+    def check_package_layout(self, profile, target):
+        root = Path("build") / target / profile / "build"
+        paths = [root / "self-host/abc/out/main.o",
+                 root / "self-host-console-assets/def/out/assets.bin"]
+        for path in paths:
+            path.parent.mkdir(parents=True)
+            path.write_text(path.name)
+            os.utime(path, (200, 200))
+        cache.pack(profile, target)
+        self.assertEqual(Path("output").read_text(), "packed=true\n")
+        shutil.rmtree(root)
+        Path("src/other.rs").write_text("changed")
+        Path("console/dist/index.html").write_text("changed")
+        cache.reconcile(profile, target)
+        for path in paths:
+            self.assertEqual(path.read_text(), path.name)
+        self.assertGreater(Path("src/lib.rs").stat().st_mtime, 200)
+        self.assertEqual(Path(cache.ASSETS).stat().st_mtime, 100)
+        if profile == "release":
+            self.assertGreater(Path(cache.BINARY).stat().st_mtime, 200)
+        else:
+            self.assertEqual(Path(cache.BINARY).stat().st_mtime, 100)
+
+    def test_debug_package_layout(self):
+        self.check_package_layout("debug", "")
+
+    def test_release_package_layout(self):
+        self.check_package_layout("release", "x86_64-unknown-linux-gnu")
+
+    def test_empty_pack_removes_stale_manifest(self):
+        Path("build/debug").mkdir(parents=True)
+        manifest = Path("cache/manifest.json")
+        manifest.parent.mkdir()
+        manifest.write_text("{}")
+        cache.pack("debug", "")
+        self.assertFalse(manifest.exists())
+        self.assertEqual(Path("output").read_text(), "packed=false\n")
 
     def test_console_edit_only_invalidates_the_release_binary(self):
         target = "x86_64-apple-darwin"
