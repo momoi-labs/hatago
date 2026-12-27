@@ -171,7 +171,7 @@ Native Applications on Linux need the `self-host-native.service` unit. The
 script installer creates it when you run it with `SELF_HOST_NATIVE=1`.
 Packages do not. See [docs/native-applications.md](docs/native-applications.md).
 
-Supported platforms: macOS (Intel and Apple Silicon) and Linux (amd64 and
+Supported platforms: macOS (Apple Silicon) and Linux (amd64 and
 arm64).
 
 ## Quick start

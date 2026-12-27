@@ -118,7 +118,10 @@ install_binary() {
 	arch=$(detect_arch)
 
 	case "$os-$arch" in
-		darwin-amd64)  target="x86_64-apple-darwin" ;;
+		darwin-amd64)
+			echo "macOS requires Apple Silicon (arm64)" >&2
+			exit 1
+			;;
 		darwin-arm64)  target="aarch64-apple-darwin" ;;
 		linux-amd64)   target="x86_64-unknown-linux-gnu" ;;
 		linux-arm64)   target="aarch64-unknown-linux-gnu" ;;

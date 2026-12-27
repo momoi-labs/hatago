@@ -53,7 +53,7 @@ class Tests(unittest.TestCase):
         new_lock, new_content = cache.keys("debug", "")
         self.assertEqual(new_lock, lock)
         self.assertNotEqual(new_content, content)
-        self.assertNotEqual(cache.keys("release", "x86_64-apple-darwin")[0], lock)
+        self.assertNotEqual(cache.keys("release", "aarch64-apple-darwin")[0], lock)
         Path("Cargo.lock").write_text("changed")
         self.assertNotEqual(cache.keys("debug", "")[0], lock)
 
@@ -113,7 +113,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(Path("output").read_text(), "packed=false\n")
 
     def test_console_edit_only_invalidates_the_release_binary(self):
-        target = "x86_64-apple-darwin"
+        target = "aarch64-apple-darwin"
         path = self.pack("release", target)
         Path("console/dist/index.html").write_text("changed")
         cache.reconcile("release", target)

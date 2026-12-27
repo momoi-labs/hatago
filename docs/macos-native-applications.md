@@ -101,11 +101,6 @@ SELF_HOST_NATIVE_TEST=1 bash scripts/test-native-macos.sh \
   target/debug/self-host target/aarch64-apple-darwin/release/s6
 ```
 
-Use `x86_64-apple-darwin` on an Intel Mac. Release builds cross-compile the
-Intel binary on an Apple Silicon runner and build its s6 tools under Rosetta.
-CI runs the privileged fixture on Apple Silicon. Test the Intel build on an
-Intel Mac to verify runtime behavior.
-
 The fixture checks distinct non-root identities, supplementary groups, failed
 root recovery, private files, mise setup, Variables, log redaction, crash
 recovery, child cleanup, stop/start/restart, account retirement, that a
