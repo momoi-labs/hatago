@@ -61,31 +61,30 @@ prevents GoReleaser from reading the supplied notes.
 
 ## Release outputs
 
-The Release workflow builds four targets in parallel, each on its own runner.
-Each job builds the console and one Rust binary natively. Apple targets use
-macOS; Linux targets use an Ubuntu 24.04 runner of the matching architecture,
-because `aws-lc-sys` does not cross-compile reliably with Zig. Linux jobs keep
-Zig only to build the private s6 tools. A final
-job downloads those artifacts and runs GoReleaser to package and publish them
-without compiling again.
+The Release workflow builds three targets in parallel, each on its own runner.
+Each job builds the console and one Rust binary natively. The macOS job runs on
+Apple Silicon. Linux jobs use Ubuntu 24.04 runners of the matching architecture
+because `aws-lc-sys` does not cross-compile reliably with Zig. Linux jobs use
+Zig only to build the private s6 tools. A final job downloads the artifacts
+and runs GoReleaser to package and publish them without compiling again.
 
 CI sets `SELF_HOST_PREBUILT_DIR` to the downloaded artifacts. The Rust tool hook
-in `scripts/release-cargo.sh` imports each binary and its Linux s6 bundle. It
+in `scripts/release-cargo.sh` imports each binary and its s6 bundle. It
 rejects missing executables, missing license notices and mismatched target
 metadata. Local GoReleaser runs use Cargo and `scripts/release-s6.sh` when that
 variable is unset.
 
 GoReleaser produces:
 
-- Four tarballs, named `self-host_v<version>_<rust-target>.tar.gz`, with the
-  binary and MIT license. Linux tarballs also contain `s6/bin`, `s6/licenses`
+- Three tarballs, named `self-host_v<version>_<rust-target>.tar.gz`, with the
+  binary and MIT license. All tarballs also contain `s6/bin`, `s6/licenses`
   and `s6/versions.txt`. Existing `install.sh` URLs keep working.
 - Two packages per Linux format, for amd64 and arm64: `.pkg.tar.zst`, `.deb`,
   and `.rpm`. Each installs the main binary and its capability-free native
   build copy. Each format uses its distribution's architecture and dependency
   names.
 - `checksums.txt` with SHA-256 hashes of the downloadable packages and archives.
-- A Homebrew Cask with both macOS architectures and their SHA-256 hashes.
+- A Homebrew Cask with the Apple Silicon archive URL and its SHA-256 hash.
 - A local AUR `self-host-bin` recipe with both Linux architectures and their
   hashes. It is not pushed to the AUR.
 
@@ -110,7 +109,7 @@ No distribution s6 package or shared skarnet library is required.
 The installer, Debian, RPM and Arch packages install these executables into
 `/usr/libexec/self-host/s6`. The AUR recipe uses the same paths. License notices
 for s6, skalibs, musl and Zig, plus version metadata, go into
-`/usr/share/licenses/self-host-bin/s6`. macOS artifacts do not include s6.
+`/usr/share/licenses/self-host-bin/s6`.
 The runtime prefers the complete protected bundle and retains distribution
 tools as a fallback for source builds and older installations.
 
@@ -153,17 +152,17 @@ The artifact tests verify that publishing preserves each target's binary and
 rejects incomplete Linux bundles. CI cross-compiles both s6 targets and checks
 their architecture and static linking. A clean container tests installation,
 readiness, crash recovery, logs and shutdown without a system s6 package.
-On macOS with Rust, the s6 build prerequisites, cargo-zigbuild and GoReleaser 2.18.2 installed,
-build all packages without publishing:
+On an Apple Silicon Mac with Rust, the s6 build prerequisites, cargo-zigbuild
+and GoReleaser 2.20.7 installed, build all packages without publishing:
 
 ```sh
 (cd console && npm ci && npm run build)
 HOMEBREW_TAP_TOKEN='' goreleaser release --snapshot --clean
 ```
 
-After the first stable release, verify both architectures where available:
+After the first stable release, verify all three targets where available:
 
-1. On macOS, run `brew install --cask momoi-labs/packages/self-host`, then
+1. On Apple Silicon, run `brew install --cask momoi-labs/packages/self-host`, then
    `self-host --help`. Run `brew uninstall --cask self-host` and confirm that
    Homebrew removed its `self-host` link.
 2. Download a release's Linux package and `checksums.txt`. Verify its hash

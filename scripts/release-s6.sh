@@ -6,7 +6,6 @@ target="${1:?Pass a Rust target}"
 case "$target" in
   x86_64-unknown-linux-gnu) cc_target=x86_64-linux-musl ;;
   aarch64-unknown-linux-gnu) cc_target=aarch64-linux-musl ;;
-  x86_64-apple-darwin) cc_target=x86_64 ;;
   aarch64-apple-darwin) cc_target=arm64 ;;
   *) echo "Unsupported s6 target: $target" >&2; exit 1 ;;
 esac
@@ -20,9 +19,6 @@ repository="$PWD"
 if [[ "$target" == *-linux-* ]]; then
   [[ "$(zig version)" = 0.13.0 ]] || { echo "s6 releases require Zig 0.13.0" >&2; exit 1; }
 else
-  if [[ "$(uname -sm)" = "Darwin arm64" && "$cc_target" = x86_64 ]]; then
-    exec arch -x86_64 /bin/bash "$0" "$target"
-  fi
   [[ "$(uname -s)" = Darwin && "$(uname -m)" = "$cc_target" ]] || {
     echo "Build macOS s6 on a native $cc_target runner" >&2; exit 1;
   }

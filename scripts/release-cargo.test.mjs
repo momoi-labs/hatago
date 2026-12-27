@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,9 +11,9 @@ const script = fileURLToPath(new URL("./release-cargo.sh", import.meta.url));
 const targets = [
   "x86_64-unknown-linux-gnu",
   "aarch64-unknown-linux-gnu",
-  "x86_64-apple-darwin",
   "aarch64-apple-darwin",
 ];
+const intelMac = targets[2].replace("aarch64", "x86_64");
 const s6Tools = ["s6-svscan", "s6-supervise", "s6-svscanctl", "s6-svc", "s6-svwait", "s6-svok", "s6-svstat", "s6-log", "s6-setlock", "s6-ftrigrd"];
 
 function fixture(t) {
@@ -52,7 +53,7 @@ function fixture(t) {
   };
 }
 
-test("imports all four targets without changing their bytes or executable mode", (t) => {
+test("imports all three targets without changing their bytes or executable mode", (t) => {
   const f = fixture(t);
   for (const target of targets) {
     const source = f.artifact(target);
@@ -127,6 +128,14 @@ test("rejects missing and non-executable artifacts even with an old build presen
   assert.notEqual(f.run(target).status, 0);
 });
 
+test("rejects Intel macOS even with a complete artifact", (t) => {
+  const f = fixture(t);
+  f.artifact(intelMac);
+  const result = f.run(intelMac);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Unsupported or missing release target/);
+});
+
 test("rejects unknown targets and an unset artifact directory", (t) => {
   const f = fixture(t);
   assert.notEqual(f.run("unknown-target").status, 0);
@@ -144,7 +153,7 @@ test("both GoReleaser builds select the self-host workspace package", () => {
   }
 });
 
-test("GoReleaser packages a snapshot from all four prebuilt targets", (t) => {
+test("GoReleaser packages a snapshot from all three prebuilt targets", (t) => {
   const f = fixture(t);
   for (const target of targets) f.artifact(target);
   for (const path of [
@@ -175,8 +184,14 @@ test("GoReleaser packages a snapshot from all four prebuilt targets", (t) => {
     "checksums.txt",
     "aur/self-host-bin.pkgbuild",
     "aur/self-host-bin.srcinfo",
-    "homebrew/Casks/self-host.rb",
   ]) {
     assert.ok(statSync(join(dist, path)).size > 0, `empty ${path}`);
   }
+  const cask = readFileSync(join(dist, "homebrew/Casks/self-host.rb"), "utf8");
+  assert.match(cask, /depends_on arch: :arm64/);
+  const macArchive = `self-host_snapshot_${targets[2]}.tar.gz`;
+  assert.ok(cask.includes(macArchive), cask);
+  assert.ok(!cask.includes(intelMac), cask);
+  const checksum = createHash("sha256").update(readFileSync(join(dist, macArchive))).digest("hex");
+  assert.ok(cask.includes(checksum), cask);
 });

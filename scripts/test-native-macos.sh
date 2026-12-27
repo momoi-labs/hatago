@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Installs only the native runtime on an otherwise unused, disposable Mac.
 set -euo pipefail
-[[ "${SELF_HOST_NATIVE_TEST:-}" = 1 && "$(uname -s)" = Darwin && "$(id -u)" != 0 ]] || {
-  echo "Run as the Operator with SELF_HOST_NATIVE_TEST=1 on a disposable Mac" >&2; exit 1;
+[[ "${SELF_HOST_NATIVE_TEST:-}" = 1 && "$(uname -sm)" = "Darwin arm64" && "$(id -u)" != 0 ]] || {
+  echo "Run as the Operator with SELF_HOST_NATIVE_TEST=1 on a disposable Apple Silicon Mac" >&2; exit 1;
 }
 binary="${1:?Pass the built self-host binary}"
 bundle="${2:?Pass its production-prefix s6 bundle}"
@@ -38,7 +38,6 @@ cleanup() {
 }
 trap cleanup EXIT
 target=aarch64-apple-darwin
-if [[ "$(uname -m)" = x86_64 ]]; then target=x86_64-apple-darwin; fi
 install_bundled_s6 "$target"
 install_native_macos "$(id -un)"
 for ((attempt=0; attempt<100; attempt++)); do

@@ -71,7 +71,6 @@ jobs:
           all='[
             {"os": "ubuntu-24.04", "target": "x86_64-unknown-linux-gnu"},
             {"os": "ubuntu-24.04-arm", "target": "aarch64-unknown-linux-gnu"},
-            {"os": "macos-latest", "target": "x86_64-apple-darwin"},
             {"os": "macos-latest", "target": "aarch64-apple-darwin"}
           ]'
           if [[ "$TARGETS" == all ]]; then
@@ -112,14 +111,6 @@ jobs:
       - name: Set the macOS deployment target
         if: runner.os == 'macOS'
         run: echo "MACOSX_DEPLOYMENT_TARGET=13.0" >> "$GITHUB_ENV"
-
-      - name: Ensure Rosetta for Intel s6
-        if: matrix.target == 'x86_64-apple-darwin'
-        run: |
-          if ! arch -x86_64 /usr/bin/true; then
-            sudo softwareupdate --install-rosetta --agree-to-license
-            arch -x86_64 /usr/bin/true
-          fi
 
       - uses: ./.github/actions/console
       - uses: ./.github/actions/rust-build

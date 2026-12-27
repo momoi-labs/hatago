@@ -22,7 +22,6 @@ builds:
     hooks:
       pre: ./scripts/release-s6.sh {{ .Target }}
     targets:
-      - x86_64-apple-darwin
       - aarch64-apple-darwin
 
 archives:
