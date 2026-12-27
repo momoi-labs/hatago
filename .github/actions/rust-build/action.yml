@@ -68,4 +68,4 @@ runs:
     - name: Prune intermediate object files
       if: always()
       shell: bash
-      run: rm -f target/*/build/*/out/*.o target/*/*/build/*/out/*.o
+      run: rm -f target/*/build/*/out/*.o target/*/*/build/*/out/*.o target/*/build/*/*/out/*.o target/*/*/build/*/*/out/*.o
