@@ -228,6 +228,9 @@ pub trait NativeRuntime: Send + Sync {
     /// root-owned, unless `delete_data` asks for it to go too.
     async fn remove(&self, record: &ApplicationRecord, delete_data: bool) -> Result<()>;
     async fn status(&self, record: &ApplicationRecord) -> Result<ServiceStatus>;
+    async fn refresh_supervision(&self) -> Result<()> {
+        Ok(())
+    }
     async fn logs(
         &self,
         record: &ApplicationRecord,
@@ -267,6 +270,45 @@ pub struct S6Runtime {
     samples: std::sync::Arc<std::sync::Mutex<super::metrics::Sampler>>,
 }
 
+#[cfg(not(target_os = "macos"))]
+const DEFAULT_LINUX_BINARIES: [&str; 2] = ["/usr/bin/self-host", "/usr/local/bin/self-host"];
+
+#[cfg(any(not(target_os = "macos"), test))]
+fn resolve_linux_binary(
+    current_exe: Option<&Path>,
+    candidates: &[&Path],
+    is_protected_executable: impl Fn(&Path) -> bool,
+    exists: impl Fn(&Path) -> bool,
+) -> PathBuf {
+    let current_self_host =
+        current_exe.filter(|path| path.file_name() == Some(std::ffi::OsStr::new("self-host")));
+    if let Some(exe) = current_self_host
+        && is_protected_executable(exe)
+    {
+        return exe.to_path_buf();
+    }
+    if let Some(candidate) = candidates.iter().find(|path| is_protected_executable(path)) {
+        return (*candidate).to_path_buf();
+    }
+    if let Some(exe) = current_self_host
+        && exists(exe)
+    {
+        return exe.to_path_buf();
+    }
+    if let Some(candidate) = candidates.iter().find(|path| exists(path)) {
+        return (*candidate).to_path_buf();
+    }
+    candidates
+        .first()
+        .map(|path| (*path).to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("/usr/bin/self-host"))
+}
+
+#[cfg(target_os = "linux")]
+fn is_protected_executable(path: &Path) -> bool {
+    super::supervision::host::protected_executable(path).is_ok()
+}
+
 impl Default for S6Runtime {
     fn default() -> Self {
         Self {
@@ -275,7 +317,7 @@ impl Default for S6Runtime {
             #[cfg(target_os = "macos")]
             root: super::macos::ROOT.into(),
             #[cfg(not(target_os = "macos"))]
-            binary: "/usr/local/bin/self-host".into(),
+            binary: Self::default_binary(),
             #[cfg(target_os = "macos")]
             binary: super::macos::HELPER.into(),
             #[cfg(not(target_os = "macos"))]
@@ -296,6 +338,25 @@ impl Default for S6Runtime {
 }
 
 impl S6Runtime {
+    #[cfg(not(target_os = "macos"))]
+    pub fn default_binary() -> PathBuf {
+        #[cfg(target_os = "linux")]
+        {
+            let candidates = DEFAULT_LINUX_BINARIES.map(Path::new);
+            let current = std::env::current_exe().ok();
+            resolve_linux_binary(
+                current.as_deref(),
+                &candidates,
+                is_protected_executable,
+                |path| std::fs::symlink_metadata(path).is_ok(),
+            )
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            PathBuf::from(DEFAULT_LINUX_BINARIES[0])
+        }
+    }
+
     /// Explicit paths are for a protected, disposable Linux fixture.
     #[cfg(not(target_os = "macos"))]
     pub fn at(root: PathBuf, binary: PathBuf, cgroup_root: PathBuf, data_root: PathBuf) -> Self {
@@ -863,6 +924,27 @@ impl NativeRuntime for S6Runtime {
         self.blocking(move |runtime| {
             let supervisor = runtime.supervisor()?;
             status_for(&supervisor, &record)
+        })
+        .await
+    }
+    async fn refresh_supervision(&self) -> Result<()> {
+        self.blocking(|runtime| {
+            let supervisor = runtime.supervisor()?;
+            let refreshed = supervisor.refresh_services()?;
+            for service_id in refreshed {
+                if let Ok(status) = supervisor.status(&service_id)
+                    && status.intended_running
+                    && !(status.running && status.ready)
+                    && let Err(error) = supervisor.start(&service_id, STARTUP)
+                {
+                    tracing::warn!(
+                        service = %service_id,
+                        error = %format!("{error:#}"),
+                        "failed to recover native service after refreshing supervision scripts"
+                    );
+                }
+            }
+            Ok(())
         })
         .await
     }
@@ -1531,12 +1613,21 @@ pub async fn reconcile(
     routes: &dyn RouteStore,
 ) -> Result<(), DeployError> {
     let queued = crate::tasks::queued_application_ids(store).await?;
-    for mut record in store
+    let records: Vec<_> = store
         .list_applications()
         .await?
         .into_iter()
         .filter(|r| matches!(r.runtime, Runtime::Native(_)))
+        .collect();
+    if !records.is_empty()
+        && let Err(error) = runtime.refresh_supervision().await
     {
+        tracing::warn!(
+            error = %format!("{error:#}"),
+            "failed to refresh native supervision scripts"
+        );
+    }
+    for mut record in records {
         let mut observation = runtime.status(&record).await;
         // A daemon that stopped mid-scale leaves the slot set behind the
         // record. Converge it before reading the outcome.
@@ -1899,5 +1990,181 @@ mod tests {
         validate_port(&store, "synthetic-native", None)
             .await
             .unwrap();
+    }
+
+    #[test]
+    fn linux_binary_resolution_prefers_protected_current_exe_and_standard_paths() {
+        let usr_bin = Path::new("/usr/bin/self-host");
+        let usr_local = Path::new("/usr/local/bin/self-host");
+        let custom = Path::new("/opt/self-host/bin/self-host");
+        let dev_build = Path::new("/home/dev/target/debug/self-host");
+        let helper_example = Path::new("/usr/local/bin/native_reboot");
+        let deleted = Path::new("/usr/bin/self-host (deleted)");
+        let candidates = [usr_bin, usr_local];
+
+        assert_eq!(
+            resolve_linux_binary(
+                Some(usr_bin),
+                &candidates,
+                |p| p == usr_bin || p == usr_local,
+                |p| p == usr_bin || p == usr_local,
+            ),
+            usr_bin
+        );
+        assert_eq!(
+            resolve_linux_binary(
+                Some(usr_local),
+                &candidates,
+                |p| p == usr_bin || p == usr_local,
+                |p| p == usr_bin || p == usr_local,
+            ),
+            usr_local
+        );
+        assert_eq!(
+            resolve_linux_binary(Some(custom), &candidates, |p| p == custom, |p| p == custom),
+            custom
+        );
+        assert_eq!(
+            resolve_linux_binary(
+                Some(helper_example),
+                &candidates,
+                |p| p == helper_example || p == usr_bin,
+                |p| p == helper_example || p == usr_bin,
+            ),
+            usr_bin
+        );
+        assert_eq!(
+            resolve_linux_binary(
+                Some(helper_example),
+                &candidates,
+                |p| p == helper_example || p == usr_local,
+                |p| p == helper_example || p == usr_local,
+            ),
+            usr_local
+        );
+        assert_eq!(
+            resolve_linux_binary(
+                Some(dev_build),
+                &candidates,
+                |p| p == usr_bin,
+                |p| p == dev_build || p == usr_bin,
+            ),
+            usr_bin
+        );
+        assert_eq!(
+            resolve_linux_binary(
+                Some(deleted),
+                &candidates,
+                |p| p == usr_bin,
+                |p| p == usr_bin,
+            ),
+            usr_bin
+        );
+        assert_eq!(
+            resolve_linux_binary(Some(usr_bin), &candidates, |_| false, |p| p == usr_bin),
+            usr_bin
+        );
+        assert_eq!(
+            resolve_linux_binary(None, &candidates, |_| false, |_| false),
+            usr_bin
+        );
+    }
+
+    #[tokio::test]
+    async fn reconcile_refreshes_supervision_before_reading_native_status() {
+        use std::sync::Mutex;
+
+        struct RecordingRuntime {
+            events: Mutex<Vec<&'static str>>,
+        }
+
+        #[async_trait]
+        impl NativeRuntime for RecordingRuntime {
+            async fn deploy(
+                &self,
+                _: &ApplicationRecord,
+                _: Vec<(String, String)>,
+                _: bool,
+            ) -> Result<()> {
+                Ok(())
+            }
+            async fn start(&self, _: &ApplicationRecord, _: Option<u32>) -> Result<()> {
+                Ok(())
+            }
+            async fn stop(&self, _: &ApplicationRecord, _: Option<u32>) -> Result<()> {
+                Ok(())
+            }
+            async fn restart(&self, _: &ApplicationRecord, _: Option<u32>) -> Result<()> {
+                Ok(())
+            }
+            async fn remove(&self, _: &ApplicationRecord, _: bool) -> Result<()> {
+                Ok(())
+            }
+            async fn refresh_supervision(&self) -> Result<()> {
+                self.events.lock().unwrap().push("refresh");
+                Ok(())
+            }
+            async fn status(&self, _: &ApplicationRecord) -> Result<ServiceStatus> {
+                self.events.lock().unwrap().push("status");
+                Ok(ServiceStatus {
+                    running: true,
+                    ready: true,
+                    intended_running: true,
+                    runner_pid: Some(42),
+                    uptime_seconds: Some(10),
+                    exit_code: None,
+                    slots: vec![],
+                    stale_slots: false,
+                })
+            }
+            async fn logs(
+                &self,
+                _: &ApplicationRecord,
+                _: Option<u32>,
+            ) -> Result<mpsc::Receiver<String>> {
+                let (_, rx) = mpsc::channel(1);
+                Ok(rx)
+            }
+        }
+
+        let store = crate::store::FakeStateStore::new();
+        let routes = crate::routes::FakeRoutes::new();
+        let runtime = RecordingRuntime {
+            events: Mutex::new(Vec::new()),
+        };
+
+        reconcile(&store, &runtime, &routes).await.unwrap();
+        assert!(runtime.events.lock().unwrap().is_empty());
+
+        let mut def = spec();
+        validate_definition("native-app", &mut def, Publication::Unpublished).unwrap();
+        let record = ApplicationRecord {
+            id: "native-app".into(),
+            name: "native-app".into(),
+            hostname: String::new(),
+            aliases: vec![],
+            image: String::new(),
+            status: apps::STATUS_RUNNING.into(),
+            source: apps::SOURCE_NATIVE.into(),
+            git: None,
+            git_build: None,
+            last_error: None,
+            compose: None,
+            web_service: None,
+            web_port: None,
+            web_target_port: None,
+            development: None,
+            runtime: Runtime::Native(def),
+            publication: Publication::Unpublished,
+            variable_delivery: crate::store::VariableDelivery::broadcast(),
+            route_rules: vec![],
+            redirects: vec![],
+            rewrite_host: None,
+            network_policy: Default::default(),
+        };
+        store.insert_application(&record).await.unwrap();
+
+        reconcile(&store, &runtime, &routes).await.unwrap();
+        assert_eq!(*runtime.events.lock().unwrap(), vec!["refresh", "status"]);
     }
 }

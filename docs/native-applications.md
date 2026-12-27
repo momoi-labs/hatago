@@ -590,7 +590,7 @@ For development on a disposable Linux Host, install the built binary and
 unit with root ownership, then start the unit:
 
 ```sh
-sudo install -o root -g root -m 755 target/debug/self-host /usr/local/bin/self-host
+sudo install -o root -g root -m 755 target/debug/self-host /usr/bin/self-host
 sudo install -d -o root -g root -m 755 /usr/libexec/self-host
 sudo install -o root -g root -m 755 target/debug/self-host /usr/libexec/self-host/native-source-build
 sudo install -o root -g root -m 644 assets/linux/self-host-native.service /etc/systemd/system/
@@ -601,10 +601,13 @@ sudo systemctl status self-host-native.service
 
 The scan directory is `/var/lib/self-host/native/services`. The boot command
 writes the delegated Application cgroup path to
-`/var/lib/self-host/native/cgroup-root`. `Supervisor::connect` takes that
-path and the installed executable. Missing s6, unsafe supervision paths and
-missing controllers fail before Application code runs. Use
-`journalctl -u self-host-native.service` for boot failures.
+`/var/lib/self-host/native/cgroup-root`. `Supervisor::connect` validates that
+path and the active protected executable (`/usr/bin/self-host` for packages,
+`/usr/local/bin/self-host` for script installs, or another root-owned install
+path). `native-scan`, daemon reconciliation, and lifecycle operations refresh
+existing s6 service scripts whenever the binary path changes. Missing s6,
+unsafe supervision paths and missing controllers fail before Application code
+runs. Use `journalctl -u self-host-native.service` for boot failures.
 
 ## API lifecycle validation
 

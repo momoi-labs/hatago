@@ -2,6 +2,7 @@
 //! self-host-native.service first, then run `prepare`, reboot, and run `verify`.
 #[cfg(target_os = "linux")]
 fn main() -> anyhow::Result<()> {
+    use self_host::native::lifecycle::S6Runtime;
     use self_host::native::supervision::{ServiceDefinition, Supervisor};
     use self_host::native::{AccountName, CgroupRoot, ProvisionRequest, ResourceLimits, provision};
     use std::{fs, path::Path, time::Duration};
@@ -9,7 +10,7 @@ fn main() -> anyhow::Result<()> {
     let cgroup = fs::read_to_string(root.join("cgroup-root"))?;
     let supervisor = Supervisor::connect(
         root.into(),
-        "/usr/local/bin/self-host".into(),
+        S6Runtime::default_binary(),
         CgroupRoot::at(cgroup.trim())?,
     )?;
     let mode = std::env::args().nth(1).unwrap_or_default();

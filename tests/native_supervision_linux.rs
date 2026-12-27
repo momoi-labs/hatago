@@ -292,3 +292,91 @@ fn supervision_recovers_cleans_descendants_reconnects_and_keeps_stopped_intent()
     assert!(error.to_string().contains("did not become ready"));
     fixture.supervisor.stop("unhealthy", WAIT).unwrap();
 }
+
+#[test]
+#[ignore = "provisions accounts, s6 and cgroups; needs root on disposable Linux"]
+fn supervision_refreshes_stale_service_scripts_when_binary_moves() {
+    let mut fixture = Fixture::new();
+    let spec = fixture.definition("fixture");
+    fixture.supervisor.prepare(&spec).unwrap();
+    fixture.supervisor.start("fixture", WAIT).unwrap();
+    let status = fixture.supervisor.status("fixture").unwrap();
+    assert!(status.running && status.ready && status.intended_running);
+
+    // Move the self-host binary to a new protected path (like moving from
+    // /usr/local/bin/self-host to /usr/bin/self-host) and remove the old one.
+    let old_binary = fixture.root.join("self-host");
+    let moved_dir = fixture.root.join("usr-bin");
+    fs::create_dir(&moved_dir).unwrap();
+    fs::set_permissions(&moved_dir, fs::Permissions::from_mode(0o755)).unwrap();
+    let moved_binary = moved_dir.join("self-host");
+    fs::copy(&old_binary, &moved_binary).unwrap();
+    fs::set_permissions(&moved_binary, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::remove_file(&old_binary).unwrap();
+
+    // Connecting to a missing binary, directory, or non-executable file fails,
+    // while connecting to the new protected executable binary succeeds.
+    assert!(
+        Supervisor::connect(
+            fixture.root.clone(),
+            old_binary.clone(),
+            CgroupRoot::at(&fixture.cgroup).unwrap()
+        )
+        .is_err()
+    );
+    assert!(
+        Supervisor::connect(
+            fixture.root.clone(),
+            moved_dir.clone(),
+            CgroupRoot::at(&fixture.cgroup).unwrap()
+        )
+        .is_err()
+    );
+    fs::set_permissions(&moved_binary, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(
+        Supervisor::connect(
+            fixture.root.clone(),
+            moved_binary.clone(),
+            CgroupRoot::at(&fixture.cgroup).unwrap()
+        )
+        .is_err()
+    );
+    fs::set_permissions(&moved_binary, fs::Permissions::from_mode(0o755)).unwrap();
+    let moved = Supervisor::connect(
+        fixture.root.clone(),
+        moved_binary.clone(),
+        CgroupRoot::at(&fixture.cgroup).unwrap(),
+    )
+    .unwrap();
+    fixture.supervisor = moved;
+
+    let service = fixture.root.join("services/fixture");
+    assert!(
+        fs::read_to_string(service.join("run"))
+            .unwrap()
+            .contains(&old_binary.display().to_string())
+    );
+
+    // Refresh updates run and finish scripts atomically without disturbing the
+    // running service, and subsequent refreshes are no-ops.
+    assert_eq!(
+        fixture.supervisor.refresh_services().unwrap(),
+        vec!["fixture"]
+    );
+    assert!(fixture.supervisor.refresh_services().unwrap().is_empty());
+    for name in ["run", "finish"] {
+        let script = fs::read_to_string(service.join(name)).unwrap();
+        assert!(script.contains(&moved_binary.display().to_string()));
+        assert!(!script.contains(&old_binary.display().to_string()));
+        let metadata = fs::metadata(service.join(name)).unwrap();
+        assert_eq!(metadata.uid(), 0);
+        assert_eq!(metadata.mode() & 0o777, 0o700);
+    }
+
+    // Restarting after the move uses the refreshed run/finish scripts cleanly.
+    let before = count(&fixture.home.join("starts"));
+    fixture.supervisor.restart("fixture", WAIT).unwrap();
+    let status = fixture.supervisor.status("fixture").unwrap();
+    assert!(status.running && status.ready && status.intended_running);
+    assert!(count(&fixture.home.join("starts")) > before);
+}

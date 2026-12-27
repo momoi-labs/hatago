@@ -137,6 +137,11 @@ nfpms:
           mode: 0644
       - src: target/{{ .Target }}/release/s6/versions.txt
         dst: /usr/share/licenses/self-host-bin/s6/versions.txt
+    scripts:
+      postinstall: assets/linux/postinstall.sh
+    archlinux:
+      scripts:
+        postupgrade: assets/linux/postinstall.sh
 
 checksum:
   name_template: checksums.txt
