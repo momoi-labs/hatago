@@ -33,7 +33,8 @@ jobs:
       - uses: goreleaser/goreleaser-action@v7
         with:
           version: v2.20.7
-          args: check
+          install-only: true
+      - run: goreleaser check
       - run: npm ci && npm run test:release
       - run: |
           python3 scripts/ci-ws-cache.test.py
