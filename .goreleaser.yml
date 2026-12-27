@@ -7,7 +7,7 @@ builds:
     # CI supplies binaries from the parallel build jobs. Local runs use Cargo.
     tool: '{{ if index .Env "SELF_HOST_PREBUILT_DIR" }}./scripts/release-cargo.sh{{ else }}cargo{{ end }}'
     binary: self-host
-    flags: [--release, --locked]
+    flags: [--package=self-host, --release, --locked]
     hooks:
       pre: ./scripts/release-s6.sh {{ .Target }}
     targets:
@@ -18,7 +18,7 @@ builds:
     tool: '{{ if index .Env "SELF_HOST_PREBUILT_DIR" }}./scripts/release-cargo.sh{{ else }}cargo{{ end }}'
     command: build
     binary: self-host
-    flags: [--release, --locked]
+    flags: [--package=self-host, --release, --locked]
     hooks:
       pre: ./scripts/release-s6.sh {{ .Target }}
     targets:
