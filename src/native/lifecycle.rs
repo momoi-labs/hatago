@@ -1,5 +1,6 @@
 //! Application lifecycle on the existing N1 launcher and N2 s6 tree.
 
+use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
@@ -228,7 +229,7 @@ pub trait NativeRuntime: Send + Sync {
     /// root-owned, unless `delete_data` asks for it to go too.
     async fn remove(&self, record: &ApplicationRecord, delete_data: bool) -> Result<()>;
     async fn status(&self, record: &ApplicationRecord) -> Result<ServiceStatus>;
-    async fn refresh_supervision(&self) -> Result<()> {
+    async fn refresh_supervision(&self, _queued: &HashSet<String>) -> Result<()> {
         Ok(())
     }
     async fn logs(
@@ -273,7 +274,7 @@ pub struct S6Runtime {
 #[cfg(not(target_os = "macos"))]
 const DEFAULT_LINUX_BINARIES: [&str; 2] = ["/usr/bin/self-host", "/usr/local/bin/self-host"];
 
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(any(target_os = "linux", test))]
 fn resolve_linux_binary(
     current_exe: Option<&Path>,
     candidates: &[&Path],
@@ -927,14 +928,18 @@ impl NativeRuntime for S6Runtime {
         })
         .await
     }
-    async fn refresh_supervision(&self) -> Result<()> {
-        self.blocking(|runtime| {
+    #[cfg(target_os = "linux")]
+    async fn refresh_supervision(&self, queued: &HashSet<String>) -> Result<()> {
+        let queued = queued.clone();
+        self.blocking(move |runtime| {
             let supervisor = runtime.supervisor()?;
             let refreshed = supervisor.refresh_services()?;
             for service_id in refreshed {
                 if let Ok(status) = supervisor.status(&service_id)
                     && status.intended_running
                     && !(status.running && status.ready)
+                    && let Ok(Some(definition)) = supervisor.read_definition(&service_id)
+                    && !queued.contains(&definition.application_id)
                     && let Err(error) = supervisor.start(&service_id, STARTUP)
                 {
                     tracing::warn!(
@@ -1612,7 +1617,10 @@ pub async fn reconcile(
     runtime: &dyn NativeRuntime,
     routes: &dyn RouteStore,
 ) -> Result<(), DeployError> {
-    let queued = crate::tasks::queued_application_ids(store).await?;
+    let queued = crate::tasks::queued_application_ids(store)
+        .await?
+        .into_iter()
+        .collect();
     let records: Vec<_> = store
         .list_applications()
         .await?
@@ -1620,7 +1628,7 @@ pub async fn reconcile(
         .filter(|r| matches!(r.runtime, Runtime::Native(_)))
         .collect();
     if !records.is_empty()
-        && let Err(error) = runtime.refresh_supervision().await
+        && let Err(error) = runtime.refresh_supervision(&queued).await
     {
         tracing::warn!(
             error = %format!("{error:#}"),
@@ -2002,64 +2010,26 @@ mod tests {
         let deleted = Path::new("/usr/bin/self-host (deleted)");
         let candidates = [usr_bin, usr_local];
 
-        assert_eq!(
-            resolve_linux_binary(
-                Some(usr_bin),
-                &candidates,
-                |p| p == usr_bin || p == usr_local,
-                |p| p == usr_bin || p == usr_local,
-            ),
-            usr_bin
-        );
-        assert_eq!(
-            resolve_linux_binary(
-                Some(usr_local),
-                &candidates,
-                |p| p == usr_bin || p == usr_local,
-                |p| p == usr_bin || p == usr_local,
-            ),
-            usr_local
-        );
-        assert_eq!(
-            resolve_linux_binary(Some(custom), &candidates, |p| p == custom, |p| p == custom),
-            custom
-        );
-        assert_eq!(
-            resolve_linux_binary(
-                Some(helper_example),
-                &candidates,
-                |p| p == helper_example || p == usr_bin,
-                |p| p == helper_example || p == usr_bin,
-            ),
-            usr_bin
-        );
-        assert_eq!(
-            resolve_linux_binary(
-                Some(helper_example),
-                &candidates,
-                |p| p == helper_example || p == usr_local,
-                |p| p == helper_example || p == usr_local,
-            ),
-            usr_local
-        );
-        assert_eq!(
-            resolve_linux_binary(
-                Some(dev_build),
-                &candidates,
-                |p| p == usr_bin,
-                |p| p == dev_build || p == usr_bin,
-            ),
-            usr_bin
-        );
-        assert_eq!(
-            resolve_linux_binary(
-                Some(deleted),
-                &candidates,
-                |p| p == usr_bin,
-                |p| p == usr_bin,
-            ),
-            usr_bin
-        );
+        for (current, protected, expected) in [
+            (usr_bin, vec![usr_bin, usr_local], usr_bin),
+            (usr_local, vec![usr_bin, usr_local], usr_local),
+            (custom, vec![custom], custom),
+            (helper_example, vec![helper_example, usr_bin], usr_bin),
+            (helper_example, vec![helper_example, usr_local], usr_local),
+            (dev_build, vec![usr_bin], usr_bin),
+            (deleted, vec![usr_bin], usr_bin),
+        ] {
+            assert_eq!(
+                resolve_linux_binary(
+                    Some(current),
+                    &candidates,
+                    |p| protected.contains(&p),
+                    |p| p == dev_build || protected.contains(&p),
+                ),
+                expected,
+                "current executable: {current:?}"
+            );
+        }
         assert_eq!(
             resolve_linux_binary(Some(usr_bin), &candidates, |_| false, |p| p == usr_bin),
             usr_bin
@@ -2100,7 +2070,8 @@ mod tests {
             async fn remove(&self, _: &ApplicationRecord, _: bool) -> Result<()> {
                 Ok(())
             }
-            async fn refresh_supervision(&self) -> Result<()> {
+            async fn refresh_supervision(&self, queued: &HashSet<String>) -> Result<()> {
+                assert_eq!(queued, &HashSet::from(["native-app".to_owned()]));
                 self.events.lock().unwrap().push("refresh");
                 Ok(())
             }
@@ -2163,6 +2134,21 @@ mod tests {
             network_policy: Default::default(),
         };
         store.insert_application(&record).await.unwrap();
+        let task = crate::tasks::Task {
+            id: "pending-recovery".into(),
+            action: "recover".into(),
+            subject: crate::audit::Subject::new("application", &record.id, &record.name),
+            api_name: None,
+            status: "pending".into(),
+            work: crate::tasks::Work::RecoverApplication {
+                id: record.id.clone(),
+                deployment: "deployment".into(),
+            },
+        };
+        crate::collection::TASKS
+            .replace_all(&store, &[task])
+            .await
+            .unwrap();
 
         reconcile(&store, &runtime, &routes).await.unwrap();
         assert_eq!(*runtime.events.lock().unwrap(), vec!["refresh", "status"]);
