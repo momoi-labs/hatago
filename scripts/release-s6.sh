@@ -29,24 +29,28 @@ else
 fi
 s6_version=2.15.1.0
 skalibs_version=2.15.1.0
-s6_sha256=eab9c46e22b66b16135f9a05ec68a0ea287d9060b84d10defaaa2caad158ab52
-skalibs_sha256=f9c905e74935c6fe911c7e344e3e89d5fbd2014c1a04650b524b15ce9b5635d1
+s6_commit=23d265243887dd549f6806f985a07473a22120dc
+skalibs_commit=4f42e46eff746603a0762c0299cc63d9c7004bcf
 tools=(s6-svscan s6-supervise s6-svscanctl s6-svc s6-svwait s6-svok s6-svstat s6-log s6-setlock s6-ftrigrd)
 output="$PWD/target/$target/release/s6"
 work=$(mktemp -d "${TMPDIR:-/tmp}/self-host-s6.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
 fetch() {
-  local package="$1" version="$2" sha256="$3" archive
-  archive="$package-$version.tar.gz"
-  curl --fail --location --silent --show-error --retry 3 \
-    "https://skarnet.org/software/$package/$archive" -o "$work/$archive"
-  (cd "$work" && printf '%s  %s\n' "$sha256" "$archive" | shasum -a 256 -c -)
-  tar xzf "$work/$archive" -C "$work"
+  local package="$1" version="$2" commit="$3" attempt
+  local dir="$work/$package-$version"
+  git init -q "$dir"
+  for attempt in 1 2 3; do
+    git -C "$dir" fetch -q --depth 1 "https://github.com/skarnet/$package.git" "$commit" && break
+    if [[ "$attempt" = 3 ]]; then return 1; fi
+    sleep "$attempt"
+  done
+  [[ "$(git -C "$dir" rev-parse FETCH_HEAD)" = "$commit" ]]
+  git -C "$dir" checkout -q --detach FETCH_HEAD
 }
 
-fetch skalibs "$skalibs_version" "$skalibs_sha256"
-fetch s6 "$s6_version" "$s6_sha256"
+fetch skalibs "$skalibs_version" "$skalibs_commit"
+fetch s6 "$s6_version" "$s6_commit"
 export CFLAGS=-Os
 configure_skalibs=(--disable-shared)
 configure_s6=(--disable-execline)
