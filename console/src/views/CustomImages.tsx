@@ -100,9 +100,8 @@ export function CustomImages({ listing, selected, onOpen, onList }: {
         empty={{ title: "No custom images yet", text: "Choose your mise dependencies and build your first custom image." }}
         count={loaded ? `${visible.length} of ${images.length} images` : "No images loaded"}
         filters={<div className="list-filters">
-          <Search aria-label="Search by name" placeholder="Search by name..." value={query}
+          <Search aria-label="Search by name" placeholder="Search by name…" value={query}
             onChange={(event) => setQuery(event.target.value)} />
-          {query ? <Button size="sm" variant="ghost" onClick={() => setQuery("")}>Clear filters</Button> : null}
         </div>}>
         <TableHeader><TableRow>
           <TableHead scope="col">Name</TableHead>
@@ -113,7 +112,7 @@ export function CustomImages({ listing, selected, onOpen, onList }: {
         </TableRow></TableHeader>
         <TableBody>
           {!loaded ? <TableRow><TableCell colSpan={5}>Could not load images.</TableCell></TableRow>
-            : !visible.length ? <TableRow><TableCell colSpan={5} className="muted">No images match your filters.</TableCell></TableRow> : visible.map((image) => (
+            : !visible.length ? <TableRow><TableCell colSpan={5}><div className="filter-empty-row"><span>No images match your filters.</span>{query ? <Button size="sm" variant="ghost" onClick={() => setQuery("")}>Reset filters</Button> : null}</div></TableCell></TableRow> : visible.map((image) => (
             <TableRow key={image.id} tabIndex={0} role="button" aria-label={`Open ${image.name}`}
               onClick={() => onOpen(image.id)} onKeyDown={(event) => {
                 if (event.key !== "Enter" && event.key !== " ") return;

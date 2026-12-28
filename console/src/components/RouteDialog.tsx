@@ -16,7 +16,7 @@ const EXTERNAL = "external";
 
 type Probe = { fingerprint: string; subject?: string | null; not_after?: string | null };
 
-const expiryFormat = new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+const expiryFormat = new Intl.DateTimeFormat(undefined, { day: "2-digit", month: "short", year: "numeric" });
 
 /**
  * What the dialog opens on: the Application, or null to choose one, and the
@@ -257,7 +257,7 @@ function RouteForm({ editor, apps, dnsSuffix, saving, setSaving, onClose, onSave
                           <Checkbox id="route-pin-match" checked={matched} disabled={saving} onCheckedChange={(checked) => setMatched(checked === true)} />
                           <Label htmlFor="route-pin-match">It matches the device</Label>
                         </div>}
-                        <Button type="button" size="sm" variant="ghost" disabled={saving || probing} onClick={() => void fetchFingerprint()}>{probing ? "Fetching..." : "Refetch"}</Button>
+                        <Button type="button" size="sm" variant="ghost" disabled={saving || probing} onClick={() => void fetchFingerprint()}>{probing ? "Fetching…" : "Refetch"}</Button>
                         <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={() => { setProbe(null); setMatched(false); }}>Clear</Button>
                       </div>
                     </CardContent>
@@ -270,7 +270,7 @@ function RouteForm({ editor, apps, dnsSuffix, saving, setSaving, onClose, onSave
                   hint="Pins a self-signed certificate. Leave empty when a public CA signed it." />
                 <div className="row">
                   <Button type="button" size="sm" disabled={saving || probing || !upstream.trim()} onClick={() => void fetchFingerprint()}>
-                    {probing ? "Fetching..." : "Fetch fingerprint"}
+                    {probing ? "Fetching…" : "Fetch fingerprint"}
                   </Button>
                 </div>
               </>}
@@ -363,7 +363,7 @@ function RouteForm({ editor, apps, dnsSuffix, saving, setSaving, onClose, onSave
         <DialogFooter>
           <Button size="sm" type="button" disabled={saving} onClick={onClose}>Cancel</Button>
           <Button size="sm" type="submit" variant="primary" disabled={!valid || saving}>
-            {saving ? "Saving..." : editing || redirecting ? "Save route" : "Add route"}
+            {saving ? "Saving…" : editing || redirecting ? "Save route" : "Add route"}
           </Button>
         </DialogFooter>
       </form>

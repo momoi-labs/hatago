@@ -42,7 +42,7 @@ export function usePlatform(): Platform {
    */
   const apps = useQuery({
     ...appsQuery,
-    refetchInterval: (query) => (query.state.data?.some((app) => app.status === "pending") ? 2000 : false),
+    refetchInterval: (query) => (query.state.data?.some((app) => app.status === "pending") ? 2000 : 15_000),
   });
   const known = useRef<Record<string, string>>({});
 

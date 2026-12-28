@@ -1,5 +1,5 @@
 import type { MouseEvent, ReactNode } from "react";
-import { Badge, ConsoleShell, Dot } from "@momoi-labs/kiso-react";
+import { Badge, ConsoleShell, Dot, KbdGroup } from "@momoi-labs/kiso-react";
 
 import { logout } from "../lib/api.js";
 import { useTheme } from "../lib/theme.js";
@@ -27,6 +27,7 @@ export function Shell({
   degraded = false,
   failing = [],
   onOpenFailing,
+  onOpenQuickSwitcher,
   version,
   overview,
   apps = { href: "/console/#apps", active: false },
@@ -50,6 +51,7 @@ export function Shell({
   degraded?: boolean;
   failing?: FailingWorkload[];
   onOpenFailing?: (id: string) => void;
+  onOpenQuickSwitcher?: () => void;
   version: string | null;
   overview: Destination;
   apps?: Destination;
@@ -67,7 +69,12 @@ export function Shell({
 }) {
   const [theme, setTheme] = useTheme();
 
-  const versionLabel = version ? <span className="muted mono">{version}</span> : null;
+  const identity = version ? (
+    <span className="account-identity">
+      <span>Admin</span>
+      <span className="muted mono t-metadata">{version}</span>
+    </span>
+  ) : "Admin";
 
   return (
     <ConsoleShell
@@ -119,28 +126,43 @@ export function Shell({
           : []),
         { label: crumb },
       ]}
-      status={degraded ? (
-        <button
-          type="button"
-          className="health-link"
-          title={failing.length ? `The daemon answers, but ${failedLabel(failing).toLowerCase()}. Open it.` : "The daemon answers, but some workloads are down."}
-          disabled={!failing.length || !onOpenFailing}
-          onClick={() => { if (failing[0]) onOpenFailing?.(failing[0].id); }}
-        >
-          <Dot variant="warning" pulse />
-          <span className="health-label">{failedLabel(failing)}</span>
-          <span className="health-label-short">{failing.length ? `${failing.length} failed` : "Degraded"}</span>
-          {versionLabel}
-        </button>
-      ) : (
-        <span className="health-link" title="The daemon answering on this Host">
-          <Dot variant={healthy ? "success" : "neutral"} />
-          <span>{healthy ? "Healthy" : "Checking health…"}</span>
-          {versionLabel}
-        </span>
-      )}
+      status={
+        <div className="topbar-status-group">
+          {onOpenQuickSwitcher ? (
+            <button
+              type="button"
+              className="quick-trigger"
+              onClick={onOpenQuickSwitcher}
+              aria-label="Quick switcher (⌘K)"
+              title="Quick switcher (⌘K / Ctrl+K)"
+            >
+              <Icon name="search" size="sm" />
+              <span className="quick-trigger-label">Search…</span>
+              <span className="quick-trigger-kbd" aria-hidden="true"><KbdGroup keys={["⌘", "K"]} /></span>
+            </button>
+          ) : null}
+          {degraded ? (
+            <button
+              type="button"
+              className="health-link"
+              title={failing.length ? `The daemon answers, but ${failedLabel(failing).toLowerCase()}. Open it.` : "The daemon answers, but some workloads are down."}
+              disabled={!failing.length || !onOpenFailing}
+              onClick={() => { if (failing[0]) onOpenFailing?.(failing[0].id); }}
+            >
+              <Dot variant="warning" pulse />
+              <span className="health-label">{failedLabel(failing)}</span>
+              <span className="health-label-short">{failing.length ? `${failing.length} failed` : "Degraded"}</span>
+            </button>
+          ) : (
+            <span className="health-link" title={version ? `The daemon answering on this Host (${version})` : "The daemon answering on this Host"}>
+              <Dot variant={healthy ? "success" : "neutral"} />
+              <span>{healthy ? "Healthy" : "Checking health…"}</span>
+            </span>
+          )}
+        </div>
+      }
       account={{
-        identity: "Admin",
+        identity,
         theme,
         onThemeChange: setTheme,
         onSignOut: logout,

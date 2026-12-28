@@ -12,19 +12,17 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
   Button,
-  Form,
-  FormActions,
-  FormField,
   Input,
-  KV,
-  KVKey,
-  KVValue,
-  Label,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
+  SettingsOriginAction,
+  SettingsRow,
+  SettingsRowActions,
+  SettingsSection,
+  SettingsSwitchLabel,
   Switch,
 } from "@momoi-labs/kiso-react";
 
@@ -34,7 +32,6 @@ import { api, failureOf } from "../../lib/api.js";
 import { timeoutProblem } from "../../lib/format.js";
 import { settingsQuery } from "../../lib/queries.js";
 import type { Settings } from "../../lib/types.js";
-import { SettingCard } from "./SettingCard.js";
 
 const DEFAULT_RETENTION = "30d";
 
@@ -45,7 +42,6 @@ const units: { value: Unit; label: string }[] = [
   { value: "m", label: "minutes" },
 ];
 
-/** `45d` as the two controls hold it. Anything else reads as empty. */
 function split(text: string): { amount: string; unit: Unit } {
   const match = /^(\d+)([dhm])$/.exec(text.trim());
   return match ? { amount: match[1], unit: match[2] as Unit } : { amount: "", unit: "d" };
@@ -57,14 +53,6 @@ function join(amount: string, unit: string): string {
 
 export type PaneProps = { id: string };
 
-/**
- * Precedence is PostgreSQL's:
- * the daemon flag outranks what is saved here, and what is saved here
- * outranks the default.
- *
- * It is a form: Save opens a confirmation that lists every setting about to
- * move, from what to what, because a shorter retention deletes events.
- */
 export function AuditHistory({ id }: PaneProps) {
   const { data: settings, refetch } = useQuery(settingsQuery);
   const [amount, setAmount] = useState("");
@@ -77,11 +65,8 @@ export function AuditHistory({ id }: PaneProps) {
   };
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  /** The write waiting for confirmation, or null. */
   const [pending, setPending] = useState<{ retention: string | null; changes: Change[] } | null>(null);
 
-  // The field starts from what is saved, once, so a later read never undoes
-  // an edit in progress.
   const started = useRef(false);
   useEffect(() => {
     if (!settings || started.current) return;
@@ -94,7 +79,6 @@ export function AuditHistory({ id }: PaneProps) {
   const saved = retention?.setting ?? "";
   const dirty = value.trim() !== saved;
 
-  /** A retention as the confirmation reads it. */
   const describe = (setting: string) => (setting ? setting : `${DEFAULT_RETENTION} (default)`);
 
   function propose(next: string | null, event?: FormEvent) {
@@ -126,6 +110,19 @@ export function AuditHistory({ id }: PaneProps) {
     }
   }
 
+  const origin = pinned ? (
+    <span>Set to {retention?.effective} by <code>--audit-events-max-age</code>.</span>
+  ) : saved ? (
+    <>
+      <span>Default: {DEFAULT_RETENTION}</span>
+      <SettingsOriginAction disabled={saving} onClick={() => propose(null)}>
+        Reset to default
+      </SettingsOriginAction>
+    </>
+  ) : (
+    `Default: ${DEFAULT_RETENTION}`
+  );
+
   const message = pinned ? (
     <>
       <strong>Set by the daemon flag.</strong> Remove <code>--audit-events-max-age</code> from the
@@ -141,17 +138,19 @@ export function AuditHistory({ id }: PaneProps) {
   );
 
   return (
-    <SettingCard id={id} title="Audit history">
-      <Form id="general-settings" onSubmit={(event) => propose(value.trim() || null, event)}>
-        <div className="form-body">
-          <FormField
-            id="audit-events-max-age"
-            label="Keep audit events for"
-            hint="At least 24 hours. Saving deletes events older than this right away."
-          >
+    <SettingsSection id={`setting-${id}`} title="Audit history" reserveMeta={false}>
+      <form id="general-settings" onSubmit={(event) => propose(value.trim() || null, event)}>
+        <SettingsRow
+          title="Keep audit events for"
+          description="At least 24 hours. Saving deletes events older than this right away."
+          origin={origin}
+          controlLayout="stack"
+          control={(ids) => (
             <div className="settings-duration">
               <Input
                 id="audit-events-max-age"
+                aria-labelledby={ids.titleId}
+                aria-describedby={ids.descriptionId}
                 type="number"
                 min={1}
                 inputMode="numeric"
@@ -170,35 +169,32 @@ export function AuditHistory({ id }: PaneProps) {
                   {units.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
                 </SelectContent>
               </Select>
-              {/* Each setting finds its own way back; the footer only saves
-                  the form as a whole. */}
-              {saved && !pinned ? (
-                <Button size="sm" variant="ghost" type="button" disabled={saving} onClick={() => propose(null)}>
-                  Reset to default ({DEFAULT_RETENTION})
-                </Button>
-              ) : null}
             </div>
-          </FormField>
+          )}
+        />
 
-          {error ? (
+        {error ? (
+          <div className="settings-group-alert">
             <Alert variant="error">
               <Icon name="alert" size="md" />
               <AlertDescription>{error}</AlertDescription>
             </Alert>
-          ) : null}
-        </div>
+          </div>
+        ) : null}
 
-        <FormActions tone={dirty && !pinned ? "warning" : "neutral"} message={message}>
-          {dirty && !pinned ? (
-            <Button size="sm" type="button" onClick={() => setValue(saved)}>
-              Discard
+        <div className="settings-group-footer">
+          <SettingsRowActions status={message}>
+            {dirty && !pinned ? (
+              <Button size="sm" type="button" onClick={() => setValue(saved)}>
+                Discard
+              </Button>
+            ) : null}
+            <Button size="sm" variant="primary" type="submit" disabled={pinned || saving || !dirty}>
+              Save
             </Button>
-          ) : null}
-          <Button size="sm" variant="primary" type="submit" disabled={pinned || saving || !dirty}>
-            Save
-          </Button>
-        </FormActions>
-      </Form>
+          </SettingsRowActions>
+        </div>
+      </form>
 
       <AlertDialog open={pending !== null} onOpenChange={(open) => { if (!open) setPending(null); }}>
         <AlertDialogContent>
@@ -219,11 +215,10 @@ export function AuditHistory({ id }: PaneProps) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </SettingCard>
+    </SettingsSection>
   );
 }
 
-/** Defaults every Application follows unless it, or the request, chooses otherwise. A switch applies as soon as it is flipped. */
 export function ApplicationDefaults({ id }: PaneProps) {
   const queryClient = useQueryClient();
   const { data: settings } = useQuery(settingsQuery);
@@ -247,41 +242,54 @@ export function ApplicationDefaults({ id }: PaneProps) {
     }
   }
 
+  const pullNewerImages = settings?.pullNewerImages.effective ?? false;
+  const rewriteHost = settings?.rewriteHost.effective ?? false;
+
   return (
-    <SettingCard id={id} title="Applications">
-      <KV>
-        <KVKey className="kv-setting">
-          <Label htmlFor="pull-newer-images">Pull newer images</Label>
-          <p className="muted t-label">By default, "Restart" and "Save and redeploy" pull each image from its registry first.</p>
-        </KVKey>
-        <KVValue className="kv-switch">
-          <Switch
-            id="pull-newer-images"
-            checked={settings?.pullNewerImages.effective ?? false}
-            disabled={settings == null || toggling}
-            onCheckedChange={(checked) => void toggle({ pullNewerImages: checked })}
-          />
-        </KVValue>
-        <KVKey className="kv-setting">
-          <Label htmlFor="rewrite-host">Use the target address as the HTTP Host header</Label>
-          <p className="muted t-label">For Applications that answer only to their loopback address.</p>
-        </KVKey>
-        <KVValue className="kv-switch">
-          <Switch
-            id="rewrite-host"
-            checked={settings?.rewriteHost.effective ?? false}
-            disabled={settings == null || toggling}
-            onCheckedChange={(checked) => void toggle({ rewriteHost: checked })}
-          />
-        </KVValue>
-      </KV>
+    <SettingsSection id={`setting-${id}`} title="Applications" reserveMeta={false}>
+      <SettingsRow
+        title="Pull newer images"
+        description='By default, "Restart" and "Save and redeploy" pull each image from its registry first.'
+        control={(ids) => (
+          <>
+            <SettingsSwitchLabel checked={pullNewerImages} onLabel="On" offLabel="Off" />
+            <Switch
+              id="pull-newer-images"
+              aria-labelledby={ids.titleId}
+              aria-describedby={ids.descriptionId}
+              checked={pullNewerImages}
+              disabled={settings == null || toggling}
+              onCheckedChange={(checked) => void toggle({ pullNewerImages: checked })}
+            />
+          </>
+        )}
+      />
+      <SettingsRow
+        title="Use the target address as the HTTP Host header"
+        description="For Applications that answer only to their loopback address."
+        control={(ids) => (
+          <>
+            <SettingsSwitchLabel checked={rewriteHost} onLabel="On" offLabel="Off" />
+            <Switch
+              id="rewrite-host"
+              aria-labelledby={ids.titleId}
+              aria-describedby={ids.descriptionId}
+              checked={rewriteHost}
+              disabled={settings == null || toggling}
+              onCheckedChange={(checked) => void toggle({ rewriteHost: checked })}
+            />
+          </>
+        )}
+      />
       {toggleError ? (
-        <Alert variant="error">
-          <Icon name="alert" size="md" />
-          <AlertDescription>{toggleError}</AlertDescription>
-        </Alert>
+        <div className="settings-group-alert">
+          <Alert variant="error">
+            <Icon name="alert" size="md" />
+            <AlertDescription>{toggleError}</AlertDescription>
+          </Alert>
+        </div>
       ) : null}
-    </SettingCard>
+    </SettingsSection>
   );
 }
 
@@ -293,49 +301,157 @@ export function NativeBuildLimits({ id }: PaneProps) {
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
   useEffect(() => {
-    if (saved && !dirty) setDraft({ source: String(saved.max_source_bytes / 1048576), files: String(saved.max_files), payload: String(saved.max_input_bytes / 1048576) });
+    if (saved && !dirty) {
+      setDraft({
+        source: String(saved.max_source_bytes / 1048576),
+        files: String(saved.max_files),
+        payload: String(saved.max_input_bytes / 1048576),
+      });
+    }
   }, [saved, dirty]);
-  const values = { max_source_bytes: Number(draft.source) * 1048576, max_files: Number(draft.files), max_input_bytes: Number(draft.payload) * 1048576 };
-  const valid = Object.values(values).every(value => Number.isSafeInteger(value) && value > 0);
+
+  const values = {
+    max_source_bytes: Number(draft.source) * 1048576,
+    max_files: Number(draft.files),
+    max_input_bytes: Number(draft.payload) * 1048576,
+  };
+  const valid = Object.values(values).every((value) => Number.isSafeInteger(value) && value > 0);
+
   async function save(event: FormEvent) {
     event.preventDefault();
     if (!valid) return;
-    setSaving(true); setError(null);
+    setSaving(true);
+    setError(null);
     try {
       const response = await api("/settings", { method: "PUT", body: JSON.stringify({ nativeBuildLimits: values }) });
       if (!response.ok) throw new Error((await failureOf(response)).error);
       queryClient.setQueryData(settingsQuery.queryKey, await response.json());
       setDirty(false);
-    } catch (cause) { setError((cause as Error).message); }
-    finally { setSaving(false); }
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setSaving(false);
+    }
   }
+
+  const message = dirty ? "Unsaved changes." : settings ? "Saved." : "Loading…";
+
   return (
-    <SettingCard id={id} title="Native Git build limits">
-      <Form onSubmit={save}>
-        <div className="form-body">
-          <p className="muted t-label">These limits apply to the next native Git build of any Application on this Host.</p>
-          {error || isError || (settings && !saved) ? <Alert variant="error"><AlertDescription>{error ?? "Could not read native build limits. Check the Host configuration."}</AlertDescription></Alert> : null}
-          <FormField id="native-source-limit" label="Source size limit (MiB)" hint="Total size of source files in the build context.">
-            <Input id="native-source-limit" type="number" min="0.000001" step="any" value={draft.source} disabled={!settings || saving} onChange={event => { setDraft({ ...draft, source: event.target.value }); setDirty(true); }} />
-          </FormField>
-          <FormField id="native-files-limit" label="Source file count limit">
-            <Input id="native-files-limit" type="number" min="1" step="1" value={draft.files} disabled={!settings || saving} onChange={event => { setDraft({ ...draft, files: event.target.value }); setDirty(true); }} />
-          </FormField>
-          <FormField id="native-payload-limit" label="Build payload limit (MiB)" hint="Set this above the source size limit to allow for encoded source and configuration.">
-            <Input id="native-payload-limit" type="number" min="0.000001" step="any" value={draft.payload} disabled={!settings || saving} onChange={event => { setDraft({ ...draft, payload: event.target.value }); setDirty(true); }} />
-          </FormField>
+    <SettingsSection
+      id={`setting-${id}`}
+      title="Native Git build limits"
+      description="These limits apply to the next native Git build of any Application on this Host."
+      reserveMeta={false}
+    >
+      <form onSubmit={(event) => void save(event)}>
+        {error || isError || (settings && !saved) ? (
+          <div className="settings-group-alert">
+            <Alert variant="error">
+              <AlertDescription>{error ?? "Could not read native build limits. Check the Host configuration."}</AlertDescription>
+            </Alert>
+          </div>
+        ) : null}
+
+        <SettingsRow
+          title="Source size limit"
+          description="Total size of source files in the build context."
+          controlLayout="stack"
+          control={(ids) => (
+            <div className="settings-unit-field">
+              <Input
+                id="native-source-limit"
+                aria-labelledby={ids.titleId}
+                aria-describedby={ids.descriptionId}
+                type="number"
+                min="0.000001"
+                step="any"
+                value={draft.source}
+                disabled={!settings || saving}
+                onChange={(event) => {
+                  setDraft({ ...draft, source: event.target.value });
+                  setDirty(true);
+                }}
+              />
+              <span className="muted t-label">MiB</span>
+            </div>
+          )}
+        />
+
+        <SettingsRow
+          title="Source file count limit"
+          controlLayout="stack"
+          control={(ids) => (
+            <div className="settings-unit-field">
+              <Input
+                id="native-files-limit"
+                aria-labelledby={ids.titleId}
+                type="number"
+                min="1"
+                step="1"
+                value={draft.files}
+                disabled={!settings || saving}
+                onChange={(event) => {
+                  setDraft({ ...draft, files: event.target.value });
+                  setDirty(true);
+                }}
+              />
+              <span className="muted t-label">files</span>
+            </div>
+          )}
+        />
+
+        <SettingsRow
+          title="Build payload limit"
+          description="Set this above the source size limit to allow for encoded source and configuration."
+          controlLayout="stack"
+          control={(ids) => (
+            <div className="settings-unit-field">
+              <Input
+                id="native-payload-limit"
+                aria-labelledby={ids.titleId}
+                aria-describedby={ids.descriptionId}
+                type="number"
+                min="0.000001"
+                step="any"
+                value={draft.payload}
+                disabled={!settings || saving}
+                onChange={(event) => {
+                  setDraft({ ...draft, payload: event.target.value });
+                  setDirty(true);
+                }}
+              />
+              <span className="muted t-label">MiB</span>
+            </div>
+          )}
+        />
+
+        <div className="settings-group-footer">
+          <SettingsRowActions status={message}>
+            {dirty ? (
+              <Button
+                type="button"
+                size="sm"
+                disabled={saving || !saved}
+                onClick={() => {
+                  setDirty(false);
+                  setError(null);
+                }}
+              >
+                Discard
+              </Button>
+            ) : null}
+            <Button type="submit" size="sm" variant="primary" disabled={!dirty || !valid || saving}>
+              {saving ? "Saving…" : "Save build limits"}
+            </Button>
+          </SettingsRowActions>
         </div>
-        <FormActions tone={error ? "danger" : dirty ? "warning" : "neutral"} message={dirty ? "Unsaved changes." : settings ? "Saved." : "Loading..."}>
-          {dirty ? <Button type="button" size="sm" disabled={saving || !saved} onClick={() => { setDirty(false); setError(null); }}>Discard</Button> : null}
-          <Button type="submit" size="sm" variant="primary" disabled={!dirty || !valid || saving}>{saving ? "Saving..." : "Save build limits"}</Button>
-        </FormActions>
-      </Form>
-    </SettingCard>
+      </form>
+    </SettingsSection>
   );
 }
 
-/** What the console may do on the Host itself. Off until the Operator turns it on; the switch applies at once. */
 export function HostAccess({ id }: PaneProps) {
   const queryClient = useQueryClient();
   const { data: settings } = useQuery(settingsQuery);
@@ -357,41 +473,54 @@ export function HostAccess({ id }: PaneProps) {
     }
   }
 
+  const remoteScreen = settings?.remoteScreen.effective ?? false;
+  const hostTerminal = settings?.hostTerminal.effective ?? false;
+
   return (
-    <SettingCard id={id} title="Host">
-      <KV>
-        <KVKey className="kv-setting">
-          <Label htmlFor="remote-screen">Remote screen</Label>
-          <p className="muted t-label">Open the Mac's screen in a separate window from the Host page and sign in with a Mac account.</p>
-        </KVKey>
-        <KVValue className="kv-switch">
-          <Switch
-            id="remote-screen"
-            checked={settings?.remoteScreen.effective ?? false}
-            disabled={settings == null || toggling}
-            onCheckedChange={(checked) => void toggle({ remoteScreen: checked })}
-          />
-        </KVValue>
-        <KVKey className="kv-setting">
-          <Label htmlFor="host-terminal">Host terminal</Label>
-          <p className="muted t-label">Allow a shell with the Platform account's full permissions, including root on Linux if the Platform runs as root.</p>
-        </KVKey>
-        <KVValue className="kv-switch">
-          <Switch
-            id="host-terminal"
-            checked={settings?.hostTerminal.effective ?? false}
-            disabled={settings == null || toggling}
-            onCheckedChange={(checked) => void toggle({ hostTerminal: checked })}
-          />
-        </KVValue>
-      </KV>
+    <SettingsSection id={`setting-${id}`} title="Host" reserveMeta={false}>
+      <SettingsRow
+        title="Remote screen"
+        description="Open the Mac's screen in a separate window from the Host page and sign in with a Mac account."
+        control={(ids) => (
+          <>
+            <SettingsSwitchLabel checked={remoteScreen} onLabel="On" offLabel="Off" />
+            <Switch
+              id="remote-screen"
+              aria-labelledby={ids.titleId}
+              aria-describedby={ids.descriptionId}
+              checked={remoteScreen}
+              disabled={settings == null || toggling}
+              onCheckedChange={(checked) => void toggle({ remoteScreen: checked })}
+            />
+          </>
+        )}
+      />
+      <SettingsRow
+        title="Host terminal"
+        description="Allow a shell with the Platform account's full permissions, including root on Linux if the Platform runs as root."
+        control={(ids) => (
+          <>
+            <SettingsSwitchLabel checked={hostTerminal} onLabel="On" offLabel="Off" />
+            <Switch
+              id="host-terminal"
+              aria-labelledby={ids.titleId}
+              aria-describedby={ids.descriptionId}
+              checked={hostTerminal}
+              disabled={settings == null || toggling}
+              onCheckedChange={(checked) => void toggle({ hostTerminal: checked })}
+            />
+          </>
+        )}
+      />
       {toggleError ? (
-        <Alert variant="error">
-          <Icon name="alert" size="md" />
-          <AlertDescription>{toggleError}</AlertDescription>
-        </Alert>
+        <div className="settings-group-alert">
+          <Alert variant="error">
+            <Icon name="alert" size="md" />
+            <AlertDescription>{toggleError}</AlertDescription>
+          </Alert>
+        </div>
       ) : null}
-    </SettingCard>
+    </SettingsSection>
   );
 }
 
@@ -480,33 +609,48 @@ export function SourceBuildTimeouts({ id }: PaneProps) {
     void save(Object.fromEntries(changed.map(({ key }) => [key, value(key) || null])));
   }
 
-  const status = (key: TimeoutKey, flag: string) => {
-    const current = settings?.[key];
-    if (!current) return null;
-    if (current.source === "command-line") return <>Set to {current.effective} by <code>{flag}</code>.</>;
-    if (current.source === "operator") return `Saved as ${current.effective}.`;
-    return null;
-  };
-
   return (
-    <SettingCard id={id} title="Docker build timeouts">
-      <Form onSubmit={submit}>
-        <div className="form-body">
-          {timeoutFields.map((field) => {
-            const pinned = settings?.[field.key].source === "command-line";
-            const shown = pinned ? splitTimeout(settings?.[field.key].effective ?? "") : draft[field.key];
-            const message = status(field.key, field.flag);
-            return (
-              <FormField
-                key={field.key}
-                id={field.id}
-                label={field.label}
-                hint={<>{field.hint} {message}</>}
-                error={timeoutError(draft[field.key].amount, draft[field.key].unit)}
-              >
+    <SettingsSection id={`setting-${id}`} title="Docker build timeouts" reserveMeta={false}>
+      <form onSubmit={submit}>
+        {timeoutFields.map((field) => {
+          const current = settings?.[field.key];
+          const pinned = current?.source === "command-line";
+          const shown = pinned ? splitTimeout(current?.effective ?? "") : draft[field.key];
+          const problem = timeoutError(draft[field.key].amount, draft[field.key].unit);
+          const origin = pinned ? (
+            <span>Set to {current?.effective} by <code>{field.flag}</code>.</span>
+          ) : current?.setting ? (
+            <>
+              <span>Saved as {current.effective} · Default: {field.fallback}</span>
+              <SettingsOriginAction disabled={saving} onClick={() => void save({ [field.key]: null })}>
+                Reset to default
+              </SettingsOriginAction>
+            </>
+          ) : (
+            `Default: ${field.fallback}`
+          );
+
+          return (
+            <SettingsRow
+              key={field.key}
+              title={field.label}
+              description={
+                problem ? (
+                  <>
+                    {field.hint}{" "}
+                    <span className="settings-row-error" role="alert">{problem}</span>
+                  </>
+                ) : field.hint
+              }
+              origin={origin}
+              controlLayout="stack"
+              control={(ids) => (
                 <div className="settings-duration">
                   <Input
                     id={field.id}
+                    aria-labelledby={ids.titleId}
+                    aria-describedby={ids.descriptionId}
+                    aria-invalid={problem ? true : undefined}
                     type="number"
                     min={1}
                     inputMode="numeric"
@@ -525,35 +669,34 @@ export function SourceBuildTimeouts({ id }: PaneProps) {
                       {timeoutUnits.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
                     </SelectContent>
                   </Select>
-                  {settings?.[field.key].setting && !pinned ? (
-                    <Button size="sm" variant="ghost" type="button" disabled={saving} onClick={() => void save({ [field.key]: null })}>
-                      Reset to default ({field.fallback})
-                    </Button>
-                  ) : null}
                 </div>
-              </FormField>
-            );
-          })}
+              )}
+            />
+          );
+        })}
 
-          {error ? (
+        {error ? (
+          <div className="settings-group-alert">
             <Alert variant="error">
               <Icon name="alert" size="md" />
               <AlertDescription>{error}</AlertDescription>
             </Alert>
-          ) : null}
-        </div>
+          </div>
+        ) : null}
 
-        <FormActions tone={changed.length ? "warning" : "neutral"} message={changed.length ? "Unsaved changes." : "The next Git build uses these limits."}>
-          {changed.length ? (
-            <Button size="sm" type="button" disabled={saving} onClick={() => settings && read(settings)}>
-              Discard
+        <div className="settings-group-footer">
+          <SettingsRowActions status={changed.length ? "Unsaved changes." : "The next Git build uses these limits."}>
+            {changed.length ? (
+              <Button size="sm" type="button" disabled={saving} onClick={() => settings && read(settings)}>
+                Discard
+              </Button>
+            ) : null}
+            <Button size="sm" variant="primary" type="submit" disabled={saving || invalid || !changed.length}>
+              Save
             </Button>
-          ) : null}
-          <Button size="sm" variant="primary" type="submit" disabled={saving || invalid || !changed.length}>
-            Save
-          </Button>
-        </FormActions>
-      </Form>
-    </SettingCard>
+          </SettingsRowActions>
+        </div>
+      </form>
+    </SettingsSection>
   );
 }

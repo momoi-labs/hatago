@@ -186,11 +186,15 @@ export function GitConnectionsSettings({ id }: { id: string }) {
     }
   }
 
-  return <SettingCard id={id} title="Git connections" actions={<>
-    <Button size="sm" onClick={() => setSetup(true)}>Provider setup</Button>
-    <Button size="sm" variant="primary" onClick={() => setDialog("new")}>Connect Git</Button>
-  </>}>
-    {empty ? null : <p className="muted t-label">Saved access for importing and updating applications.</p>}
+  return <SettingCard
+    id={id}
+    title="Git connections"
+    description={empty ? undefined : "Saved access for importing and updating applications."}
+    actions={<>
+      <Button size="sm" onClick={() => setSetup(true)}>Provider setup</Button>
+      <Button size="sm" variant="primary" onClick={() => setDialog("new")}>Connect Git</Button>
+    </>}
+  >
     {error ? <Alert variant="error"><AlertDescription>{error}</AlertDescription><Button size="sm" onClick={() => void refresh()}>Retry</Button></Alert> : null}
     {empty ? <div className="empty-frame"><EmptyState variant="first-run"><EmptyStateTitle>No Git connections</EmptyStateTitle><EmptyStateDescription>Connect an account to choose repositories, or import a public repository by URL when you create an Application.</EmptyStateDescription></EmptyState></div> : <TableFrame frame="none">
       <Table>

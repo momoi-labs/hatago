@@ -20,12 +20,12 @@ export function Glance({ samples }: { samples: AppSample[] }) {
       <span>
         <span className="k">CPU</span> <b>{latest.cpu_percent.toFixed(2)}%</b>
       </span>
-      <Sparkline values={samples.map((sample) => sample.cpu_percent)} height={18} />
+      <Sparkline values={samples.map((sample) => sample.cpu_percent)} height={18} label="CPU usage trend" />
       <span className="sep">·</span>
       <span>
         <span className="k">Memory</span> <b>{formatBytes(latest.memory_bytes)}</b>
       </span>
-      <Sparkline values={samples.map((sample) => sample.memory_bytes)} height={18} />
+      <Sparkline values={samples.map((sample) => sample.memory_bytes)} height={18} label="Memory usage trend" />
       <span className="sep">·</span>
       {latest.tasks !== undefined ? <span><span className="k">Tasks</span> <b>{latest.tasks}</b></span> : <span>
         <span className="k">Net</span>{" "}

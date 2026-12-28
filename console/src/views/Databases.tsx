@@ -2,38 +2,45 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
-  ListPage, Search, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge,
+  ListPage, Search, StatusBadge,
   TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@momoi-labs/kiso-react";
 
 import { Icon } from "../components/Icon.js";
 import { RestoreDialog } from "../components/RestoreDialog.js";
+import { StatusFilter } from "../components/StatusFilter.js";
 import { useToast } from "../components/Toasts.js";
 import { formatAgo } from "../lib/format.js";
 import { backupSummaryQuery } from "../lib/queries.js";
 import { statusLabel, statusTone } from "../lib/status.js";
 import type { App } from "../lib/types.js";
 
-export function Databases({ apps, ready, reload, onCreate, onOpen }: {
+export function Databases({ apps, ready, reload, query, status, onFiltersChange, onCreate, onOpen }: {
   apps: App[];
   ready: boolean;
   reload: () => Promise<App[]>;
+  query: string;
+  status: string;
+  onFiltersChange: (next: { query: string; status: string }) => void;
   onCreate: () => void;
   onOpen: (id: string) => void;
 }) {
-  const [query, setQuery] = useState("");
-  const [status, setStatus] = useState("all");
   const [restoring, setRestoring] = useState<App | null>(null);
   const notify = useToast();
   const { data: backups = [] } = useQuery({ ...backupSummaryQuery, refetchInterval: 15_000 });
   const databases = apps.filter((app) => app.managed_postgres);
+  const counts = {
+    all: databases.length,
+    running: databases.filter((db) => db.status === "running").length,
+    failed: databases.filter((db) => db.status === "failed").length,
+    stopped: databases.filter((db) => db.status === "stopped").length,
+  };
   const visible = databases.filter((database) =>
     database.name.toLowerCase().includes(query.trim().toLowerCase()) &&
     (status === "all" || database.status === status),
   );
   const filtering = query.trim() !== "" || status !== "all";
-  const clear = () => { setQuery(""); setStatus("all"); };
-  // A server can be restored once its repository holds a backup.
+  const clear = () => onFiltersChange({ query: "", status: "all" });
   const sources = databases.filter((database) => backups.some((item) => item.database_application_id === database.id && item.last));
 
   return <>
@@ -42,18 +49,8 @@ export function Databases({ apps, ready, reload, onCreate, onOpen }: {
       empty={{ title: "No databases yet", text: "Create a PostgreSQL server for your Applications to connect to." }}
       count={`${visible.length} of ${databases.length} databases`}
       filters={<div className="list-filters">
-        <Search aria-label="Search databases" placeholder="Search databases..." value={query} onChange={(event) => setQuery(event.target.value)} />
-        <Select value={status} onValueChange={setStatus}>
-          <SelectTrigger aria-label="Filter database status"><SelectValue /></SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All statuses</SelectItem>
-            <SelectItem value="running">Running</SelectItem>
-            <SelectItem value="stopped">Stopped</SelectItem>
-            <SelectItem value="pending">Pending</SelectItem>
-            <SelectItem value="failed">Failed</SelectItem>
-          </SelectContent>
-        </Select>
-        {filtering ? <Button size="sm" variant="ghost" onClick={clear}>Clear filters</Button> : null}
+        <Search aria-label="Search databases" placeholder="Search databases…" value={query} onChange={(event) => onFiltersChange({ query: event.target.value, status })} />
+        <StatusFilter label="Filter database status" value={status} counts={counts} onChange={(next) => onFiltersChange({ query, status: next })} />
       </div>}>
       <TableHeader><TableRow>
         <TableHead scope="col">Database</TableHead>
@@ -63,7 +60,10 @@ export function Databases({ apps, ready, reload, onCreate, onOpen }: {
       </TableRow></TableHeader>
       <TableBody>
         {!visible.length ? <TableRow><TableCell colSpan={4}>
-          No databases match your filters.
+          <div className="filter-empty-row">
+            <span>No databases match your filters.</span>
+            {filtering ? <Button size="sm" variant="ghost" onClick={clear}>Reset filters</Button> : null}
+          </div>
         </TableCell></TableRow> : visible.map((database) => <TableRow key={database.id}>
           <TableCell><div className="stack-xs">
             <a className="fg" href={`/console/#app-${database.id}`} onClick={(event) => {

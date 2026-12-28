@@ -5,8 +5,8 @@ contracts own the shared rules.
 
 ## Contracts
 
-- Packages in `console/`: `@momoi-labs/kiso-react` 0.41.0 and
-  `@momoi-labs/kiso` 1.20.0, resolved in `console/package-lock.json`.
+- Packages in `console/`: `@momoi-labs/kiso-react` 0.44.0 and
+  `@momoi-labs/kiso` 1.23.0, resolved in `console/package-lock.json`.
 - Contracts: `console/node_modules/@momoi-labs/kiso/kiso/`. Start at `AGENTS.md`.
 
 ## Paths
@@ -27,7 +27,10 @@ rules. All entry points use it.
 
 | Component | Purpose |
 | --- | --- |
-| `Shell` | The console's `ConsoleShell`: navigation, breadcrumb, the health status with the version, and the account menu |
+| `OnboardingWizard` (`WizardCard`, `CopyField`) | Shared 4-step cross-URL onboarding shell (`DNS → Certificate → Passkey → Ready`) used by `/setup` (`device-setup.tsx`) and `/console/login.html` (`login.tsx`), with segmented progress bar, fixed-height copyable command fields and zero-shift toggles |
+| `Shell` | The console's `ConsoleShell`: navigation, breadcrumb, the `⌘K` quick switcher trigger, the health status, and the account menu (with the Host version) |
+| `QuickSwitcher` | Global `⌘K` / `Ctrl+K` `CommandPalette` jumping to apps, logs, databases, machines, pages, settings and actions |
+| `CreateResource` | Instant `DropdownMenu` in the Overview header to deploy an application or create a database or machine |
 | `BrandSymbol`, `Lockup` | The self-host brand: the lockup alone in the sidebar bar (`shellLayout`), the symbol as the rail's `brandMark` and in the phone header, and the lockup with the origin in the login brand row. The sidebar bar and the brand inset are Kiso's `shellLayout`, with `data-brand-stripe="none"`. The lockup's torii is the rail mark's size (`--size-control-sm`), so the torii does not move or resize on collapse. One drawing per theme. The console always shows the terminal prompt; only the favicon files are the torii alone |
 | `AppForm`, `NativeAppForm`, `PostgresFields` | Application and database configuration |
 | `CustomImageEditor`, `EnvironmentEditor` | Image and virtual machine configuration |
@@ -97,31 +100,28 @@ Other components above live in `console/src/components/`.
   `console/tests/appearance.test.mjs` records the selected values.
 - Default to light. A saved light, dark or system selection takes precedence
   before first paint. System removes `data-theme` and follows the OS.
-- Use the stone accent, the snes neutral, the accent as primary, Inter,
+- Use the Aresta visual style, accent and neutral (`data-visual-style="aresta"`,
+  `data-accent="aresta"`, `data-neutral="aresta"`), the accent as primary, Inter,
   mono technical text, flat controls, segmented progress, no panel labels,
-  the default presentation, the default shell with automatic outer chrome,
-  surface chrome tone, a separate brand bar with no brand stripe, a
-  default-size header, full page width and start alignment. The console uses
-  the default header variant. Login and setup keep the floating header,
-  because they have no sidebar.
+  the default shell with automatic outer chrome, surface chrome tone, a
+  separate brand bar with no brand stripe, a default-size header, full page
+  width and start alignment inside a centered 1380px outer console frame with
+  sharp vertical borders and subtle diagonal-hatch side gutters on wide
+  viewports. The console uses the default header variant. Login and setup keep
+  the floating header, because they have no sidebar.
 - The DNS suffix is the breadcrumb root and links to the console
   home. Without a suffix the root reads "Console". Below 700px the
   breadcrumb shows only the current page. The lockup stands alone, with no
   suffix under it.
 - Use solid rounded frames across panels and controls (`data-frame-scope="all"`),
-  small corners, no shadows, medium bracket corner marks on the outermost
-  panel with sheet clearance, solid panels and a quiet guides background. A
-  panel inside another panel never casts a shadow and never draws corner
-  marks. `data-shadow-scope="first"` scopes the shadow. Kiso has no such
-  scope for corner marks, so `console.css` sets `--corner-mark: 0` on a
-  panel inside a panel.
+  medium corners, no shadows, no corner marks, normal clearance, solid panels
+  and a solid background.
 - A `Diagram` sets its own look: solid border, small rounded corners, no
   corner marks, quiet crosses, orthogonal edges and the `stealth` arrowhead. It
   keeps `direction="right"`. `direction="grid"` needs bands of columns and
   suits a drawing with two axes, which these are not.
-- `.app-diagram` follows the theme. Its canvas sits one step below the page
-  (`#ebe8e3` light, `#1a1917` dark) with Kiso's quiet cross pattern, and its
-  nodes use the card color. The colors stay in the Stone hue.
+- `.app-diagram` follows the theme on a recessed `--color-muted` canvas with
+  Kiso's quiet cross pattern, and its nodes use the card color.
 - Use the mono chart palette, straight chart lines, no chart fill, the standard chart layout and
   table legends. Keep existing product-specific chart legend visibility.
 - The shell is `ConsoleShell`: a collapsible sidebar with the toggle in the
@@ -139,8 +139,8 @@ Other components above live in `console/src/components/`.
   failed workloads, and no badge at zero. The count comes from
   `failedCounts` in `lib/overview.ts`, the same source as the Overview's
   Needs attention list.
-- The header ends with ConsoleShell's `status`, the health line and the Host
-  version, then the account button. Its `Popover` holds the identity,
+- The header ends with ConsoleShell's `status` (the health line) and the
+  account button. Its `Popover` holds the identity with the Host version,
   `ThemeSelector` and Sign out. When a workload is down, the status links to
   it.
 - Use Kiso's `Card` paint layer for shaped shadows. A table that is its own
@@ -162,9 +162,26 @@ Other components above live in `console/src/components/`.
   draws the divider under the title, so the stripes start at the title row.
   In a tab with other content, it sits alone in a `Card`, where the table
   would be.
-- The Overview is a triage screen, top to bottom: Needs attention, the stat
-  strip, then Top workloads and Recent activity in a static `PaneGrid`. It
-  lists no workloads of its own. Apps, Databases and Machines are the lists.
+- The Overview is a triage screen, top to bottom: a compact Needs attention
+  card (single-line truncated errors), the stat strip (with deep links to
+  filtered Apps, Routes and DNS), then Workloads and Recent activity side by
+  side in a stretched 7/5 `.overview-panes` split on desktop (stacking below
+  1024px) so both pane headers and bottoms align. Recent activity groups
+  consecutive lifecycle bursts and identical failures per subject and truncates
+  long error lines with full text on hover.
+- Apps opens on a Rich Cards view (`Cards | Table` icon toggle persisted in
+  `localStorage`), with a single uniform-height filter toolbar (`Search`,
+  `StatusFilter` with live counts, and layout toggle), inline quick actions
+  (`Open`, `Logs`, lifecycle menu) and URL-synced filters
+  (`#apps?status=...&q=...`).
+- Filter bars (`.list-filters`) never mount or unmount a trailing Clear
+  filters button next to `StatusFilter`, avoiding horizontal layout shift; a
+  Reset filters action appears inline in the empty-match row or footer instead.
+- `StatusFilter` renders Kiso's segmented `RadioGroup` with live status counts
+  and an elevated surface thumb so the primary header CTA stays the sole loud
+  accent.
+- Detail screens sync their active tab to the URL fragment (`#app-<id>?tab=logs`)
+  so quick actions like Logs deep-link directly.
 - Needs attention is a `Card` that shows only while a workload has failed.
   Each row has the failed `StatusBadge`, the name and kind, the real error,
   and one button that opens the workload.
@@ -176,7 +193,8 @@ Other components above live in `console/src/components/`.
 - A trend is labeled with the window the Host really keeps ("Last 5 min"),
   never with a fixed "Last hour".
 - A list's status filter is `StatusFilter`: Kiso's segmented `RadioGroup`
-  with All, Running, Failed and Stopped.
+  with All, Running, Failed and Stopped and optional live counts. It is shared
+  by Apps, Databases and Machines.
 - On Apps and Machines a row click opens the detail screen. The name is a
   real link, so the keyboard and a new tab work too. Below 700px,
   `.wide-only` hides the secondary columns so the table never scrolls
@@ -192,14 +210,24 @@ Other components above live in `console/src/components/`.
 - A list's `TableFrame` fits its rows. `data-fill="false"` opts out of Kiso's
   stretch for a last-child table, so Databases and Events do not fill the
   window.
-- Settings has four sections: General, Access, Network, and Backups and
-  tasks. One section shows at a time, as one column of `Card`s, one per
-  setting. A sub-nav of Kiso `Navigation` links sits beside the column and
-  lists the open section's settings. Below a 52rem content width a `Select`
-  replaces it. `#settings/<section>/<setting>` opens a section and scrolls to
-  the card. A section with a failing setting carries a danger `Badge` count,
-  and Settings in the sidebar carries the total. Every section stays mounted,
-  so an unsaved form survives a section switch.
+- Settings opens in Kiso's `SettingsDialogContent` modal (sized in a wide
+  landscape frame) over the current screen (keeping the underlying view intact
+  on close), using a sticky header with `SettingsFilterBar` (global keyword
+  search plus `All` and `Changed` filter buttons with live counts, matching
+  Keiko) and a continuous top-to-bottom `SettingsSplit` inside `DialogBody`.
+  Form, toggle and key-value groups use Kiso's `SettingsSection`,
+  `SettingsRow`, `SettingsSwitchLabel`, `SettingsOriginAction` and
+  `SettingsRowActions`; table-backed settings (`Passkeys`, `API keys`,
+  `Git connections`, `Scheduled tasks`) share the same external heading and
+  flush grouped card via `SettingCard`, with fixed column widths on
+  `Scheduled tasks` so toggling a schedule never shifts columns.
+  `#settings/<section>/<setting>` opens the dialog and scrolls directly to the
+  target group. Settings in the sidebar carries the failing count. Every
+  section stays mounted while the dialog is open, so an unsaved form survives
+  filtering.
+- Creating an Application keeps essential fields upfront and folds optional
+  domain settings (custom hostname and aliases) inside Kiso's `Disclosure`,
+  opening automatically on validation error.
 - A table has one frame, like Kiso's CRUD Products list. A table that is
   its own panel keeps its `TableFrame`. A table inside a `Card`, a detail
   tab or another panel uses `TableFrame frame="none"`. A pane that holds
@@ -220,10 +248,14 @@ Other components above live in `console/src/components/`.
 - The `.detail-tabs` card is the outermost panel and casts the shadow. The
   panels, diagram nodes and log views in a tab keep their frame and cast
   none.
-- A table that would scroll sideways drops its secondary columns below a
-  container width and shows them in the row, as `data-interfaces.md` orders.
-  Events hides Actor and Last updated below 56rem and lists them under the
-  action. Kiso has no column priority, so this is product CSS.
+- Events renders as day-grouped Aresta cards (matching Settings' external
+  section headings and inset dividers) with a full-width uniform-height filter
+  toolbar (`Search`, date-range `Select` for `All time`, `Today`, `Last 3 days`,
+  `Last 7 days`, `Older`, and segmented status filter for `All`, `Done`,
+  `Active`, `Failed`). Clicking any event opens Kiso's right-side `Drawer`
+  (`placement="side"`, square edge) with an execution timeline, failure card
+  with copy action, grouped metadata card (with copyable Event ID), and a
+  primary button to open the affected resource.
 - Kiso suggests a no-results `EmptyState` with Clear filters. The console
   keeps a plain "No X match your filters." row, per `skills/add-page/SKILL.md`.
 
@@ -251,7 +283,7 @@ These map the existing screens. They do not certify a full contract audit.
 | Where | Kiso rule | Console rule | Why |
 | --- | --- | --- | --- |
 | `.list-filters` below 560px, `console.css` | The search and the select each take a full row. | The search and the select share one 36px row. Clear filters wraps to a second row. | The Operator compares every list with the Kiso CRUD list, whose filter row is one line at 390px. |
-| `.app-diagram`, `console.css` | Use the theme palette. | A recessed Stone canvas and card-colored nodes, per theme. | Graphite did not match the Stone page; the user chose the theme-following variant on 2026-11-27. |
+| `#root > .app-shell`, `console.css` | The shell spans the full viewport width. | Centers the shell at 1380px with sharp outer vertical borders and subtle diagonal-hatch side gutters on wider screens, keeping every inner page left-aligned under the breadcrumb. | Prevents tables and forms from sprawling on ultrawide monitors while keeping a single left axis across Overview, Lists, Create and Settings screens. |
 
 Existing contract gaps are not approved exceptions.
 

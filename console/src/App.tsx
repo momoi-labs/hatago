@@ -1,8 +1,9 @@
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Badge } from "@momoi-labs/kiso-react";
 
 import { OperationOutcomes } from "./components/OperationOutcomes.js";
+import { QuickSwitcher } from "./components/QuickSwitcher.js";
 import { Shell } from "./components/Shell.js";
 import { useMetrics } from "./lib/useMetrics.js";
 import { useEnvironments } from "./lib/useEnvironments.js";
@@ -25,14 +26,50 @@ import { Overview } from "./views/Overview.js";
 import { CustomImages } from "./views/CustomImages.js";
 import { EventsPage } from "./views/Events.js";
 import { Environments } from "./views/Environments.js";
-import { Settings } from "./views/Settings.js";
+import { SettingsDialog } from "./views/Settings.js";
 import { Host } from "./views/Host.js";
+import type { View } from "./lib/useView.js";
 
 export function App() {
   const { apps, dnsSuffix, domain, healthy, degraded, failing, ready, reload } = usePlatform();
   const { environments, ready: environmentsReady } = useEnvironments();
   const metrics = useMetrics();
   const [view, go] = useView();
+  const [backgroundView, setBackgroundView] = useState<View>({ view: "overview", id: null });
+  const [quickOpen, setQuickOpen] = useState(false);
+  const settingsPushed = useRef(false);
+  const settingsOpener = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (view.view !== "settings") {
+      setBackgroundView(view);
+      settingsPushed.current = false;
+    }
+  }, [view]);
+
+  const openSettings = (id: string) => {
+    if (view.view !== "settings") {
+      settingsOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      settingsPushed.current = true;
+      go({ view: "settings", id });
+    } else {
+      go({ view: "settings", id }, { replace: true });
+    }
+  };
+
+  const closeSettings = () => {
+    if (settingsPushed.current) {
+      settingsPushed.current = false;
+      window.history.back();
+      return;
+    }
+    go(backgroundView, { replace: true });
+  };
+
+  const settingsOpen = view.view === "settings";
+  const settingsOpenRef = useRef(settingsOpen);
+  settingsOpenRef.current = settingsOpen;
+  const pageView = settingsOpen ? backgroundView : view;
   // The Host is in the menu only while the Operator allows something on it.
   const settings = useQuery(settingsQuery).data;
   const manageHost = !!(settings?.remoteScreen.effective || settings?.hostTerminal.effective);
@@ -40,67 +77,79 @@ export function App() {
   const settingsFailing = failures.general + failures.access + failures.network + failures.backups;
 
   const app =
-    view.view === "app"
-      ? apps.find((candidate) => candidate.id === view.id)
+    pageView.view === "app"
+      ? apps.find((candidate) => candidate.id === pageView.id)
       : undefined;
 
   useEffect(() => {
     if (!ready) return;
-    if (view.view === "app" && !app) go({ view: "overview", id: null }, { replace: true });
-    if (app?.runtime?.kind === "external") go({ view: "routes", id: null }, { replace: true });
-  }, [ready, view, app, go]);
+    if (pageView.view === "app" && !app) {
+      if (settingsOpen) {
+        settingsPushed.current = false;
+        setBackgroundView({ view: "overview", id: null });
+      } else {
+        go({ view: "overview", id: null }, { replace: true });
+      }
+    }
+    if (app?.runtime?.kind === "external") {
+      if (settingsOpen) {
+        settingsPushed.current = false;
+        setBackgroundView({ view: "routes", id: null });
+      } else {
+        go({ view: "routes", id: null }, { replace: true });
+      }
+    }
+  }, [ready, pageView, app, settingsOpen, go]);
 
   const crumb =
-    view.view === "dns"
+    pageView.view === "dns"
       ? "DNS"
-      : view.view === "apps"
+      : pageView.view === "apps"
       ? "Apps"
-      : view.view === "machines"
+      : pageView.view === "machines"
       ? "Machines"
-      : view.view === "routes"
+      : pageView.view === "routes"
       ? "Routes"
-      : view.view === "databases"
+      : pageView.view === "databases"
       ? "Databases"
-      : view.view === "database-new"
+      : pageView.view === "database-new"
       ? "New database"
-      : view.view === "events"
+      : pageView.view === "events"
       ? "Events"
-      : view.view === "app"
+      : pageView.view === "app"
       ? (app?.name ?? "Application")
-      : view.view === "new"
+      : pageView.view === "new"
         ? "New application"
-        : view.view === "custom-images"
+        : pageView.view === "custom-images"
           ? "Images"
-          : view.view === "custom-image"
-            ? view.id
+          : pageView.view === "custom-image"
+            ? pageView.id
               ? "Custom image"
               : "New image"
-            : view.view === "environments"
-              ? (environments.find((one) => one.id === view.id)?.config.name ??
+            : pageView.view === "environments"
+              ? (environments.find((one) => one.id === pageView.id)?.config.name ??
                 "Virtual machine")
-              : view.view === "environment-new"
+              : pageView.view === "environment-new"
                 ? "New virtual machine"
-                : view.view === "settings"
-                  ? "Settings"
-                  : view.view === "host"
-                    ? "Host"
-                    : "Overview";
+                : pageView.view === "host"
+                  ? "Host"
+                  : "Overview";
 
   const parent =
-    view.view === "database-new" || app?.managed_postgres
+    pageView.view === "database-new" || app?.managed_postgres
       ? { label: "Databases", href: "/console/#databases", active: false, onClick: () => go({ view: "databases", id: null }) }
-      : view.view === "new" || (view.view === "app" && app)
+      : pageView.view === "new" || (pageView.view === "app" && app)
       ? { label: "Apps", href: "/console/#apps", active: false, onClick: () => go({ view: "apps", id: null }) }
-      : view.view === "environment-new" || view.view === "environments"
+      : pageView.view === "environment-new" || pageView.view === "environments"
       ? { label: "Machines", href: "/console/#machines", active: false, onClick: () => go({ view: "machines", id: null }) }
-      : view.view === "custom-image"
+      : pageView.view === "custom-image"
       ? { label: "Images", href: "/console/#custom-images", active: false, onClick: () => go({ view: "custom-images", id: null }) }
       : undefined;
 
   const openSubject = (subject: PlatformEvent["subject"]) => {
-    if (subject.kind === "api-key") { go({ view: "settings", id: "access/api-keys" }); return; }
-    if (subject.kind === "settings") { go({ view: "settings", id: "general" }); return; }
-    if (subject.kind === "platform") { go({ view: "settings", id: "backups/scheduled-tasks" }); return; }
+    if (subject.kind === "api-key") { openSettings("access/api-keys"); return; }
+    if (subject.kind === "settings") { openSettings("general"); return; }
+    if (subject.kind === "platform") { openSettings("backups/scheduled-tasks"); return; }
     go({ view: subject.kind === "virtual-machine" ? "environments" : subject.kind === "custom-image" ? "custom-image" : "app", id: subject.id });
   };
 
@@ -113,86 +162,121 @@ export function App() {
       degraded={degraded}
       failing={failing}
       onOpenFailing={(id) => go({ view: "app", id })}
+      onOpenQuickSwitcher={() => setQuickOpen(true)}
       version={import.meta.env.SELF_HOST_BUILD}
       overview={{
         href: "/console/",
-        active: view.view === "overview",
+        active: !settingsOpen && pageView.view === "overview",
         onClick: () => go({ view: "overview", id: null }),
       }}
       apps={{
         href: "/console/#apps",
-        active: view.view === "apps" || view.view === "new" || (view.view === "app" && !!app && !app.managed_postgres),
+        active: !settingsOpen && (pageView.view === "apps" || pageView.view === "new" || (pageView.view === "app" && !!app && !app.managed_postgres)),
         onClick: () => go({ view: "apps", id: null }),
       }}
       machines={{
         href: "/console/#machines",
-        active: view.view === "machines" || view.view === "environments" || view.view === "environment-new",
+        active: !settingsOpen && (pageView.view === "machines" || pageView.view === "environments" || pageView.view === "environment-new"),
         onClick: () => go({ view: "machines", id: null }),
       }}
       failed={failedCounts(apps, environments)}
-      dns={{ href: "/console/#dns", active: view.view === "dns", onClick: () => go({ view: "dns", id: null }) }}
-      routes={{ href: "/console/#routes", active: view.view === "routes", onClick: () => go({ view: "routes", id: null }) }}
+      dns={{ href: "/console/#dns", active: !settingsOpen && pageView.view === "dns", onClick: () => go({ view: "dns", id: null }) }}
+      routes={{ href: "/console/#routes", active: !settingsOpen && pageView.view === "routes", onClick: () => go({ view: "routes", id: null }) }}
       events={{
         href: "/console/#events",
-        active: view.view === "events",
+        active: !settingsOpen && pageView.view === "events",
         onClick: () => go({ view: "events", id: null }),
       }}
       databases={{
         href: "/console/#databases",
-        active: view.view === "databases" || view.view === "database-new" || !!app?.managed_postgres,
+        active: !settingsOpen && (pageView.view === "databases" || pageView.view === "database-new" || !!app?.managed_postgres),
         onClick: () => go({ view: "databases", id: null }),
       }}
       customImages={{
         href: "/console/#custom-images",
-        active: view.view === "custom-images" || view.view === "custom-image",
+        active: !settingsOpen && (pageView.view === "custom-images" || pageView.view === "custom-image"),
         onClick: () => go({ view: "custom-images", id: null }),
       }}
-      host={manageHost ? { href: "/console/#host", active: view.view === "host", onClick: () => go({ view: "host", id: null }) } : undefined}
+      host={manageHost ? { href: "/console/#host", active: !settingsOpen && pageView.view === "host", onClick: () => go({ view: "host", id: null }) } : undefined}
       settings={{
         href: "/console/#settings",
-        active: view.view === "settings",
-        onClick: () => go({ view: "settings", id: "general" }),
+        active: settingsOpen,
+        onClick: () => openSettings("general"),
         trailing: settingsFailing ? <Badge variant="danger">{settingsFailing}<span className="offscreen"> failing</span></Badge> : undefined,
       }}
     >
-      {view.view === "dns" ? (
+      {pageView.view === "dns" ? (
         <Dns applications={apps} machines={environments}
           onOpenApplication={id => go({ view: "app", id })}
           onOpenVirtualMachine={id => go({ view: "environments", id })} />
-      ) : view.view === "events" ? (
+      ) : pageView.view === "events" ? (
         <EventsPage onOpenSubject={openSubject} />
-      ) : view.view === "routes" ? (
+      ) : pageView.view === "routes" ? (
         <Routes apps={apps} ready={ready} dnsSuffix={dnsSuffix} reload={reload} onOpenApp={(id) => go({ view: "app", id })} />
-      ) : view.view === "apps" ? (
-        <Apps apps={apps} ready={ready} metrics={metrics} onDeploy={() => go({ view: "new", id: null })} onOpen={(id) => go({ view: "app", id })} />
-      ) : view.view === "machines" ? (
-        <Machines machines={environments} ready={environmentsReady} metrics={metrics}
-          onCreate={() => go({ view: "environment-new", id: null })} onOpen={(id) => go({ view: "environments", id })} />
-      ) : view.view === "databases" ? (
-        <Databases apps={apps} ready={ready} reload={reload} onCreate={() => go({ view: "database-new", id: null })} onOpen={(id) => go({ view: "app", id })} />
-      ) : view.view === "database-new" ? (
+      ) : pageView.view === "apps" ? (
+        <Apps
+          apps={apps}
+          ready={ready}
+          metrics={metrics}
+          reload={reload}
+          query={pageView.params?.q ?? ""}
+          status={pageView.params?.status ?? "all"}
+          onFiltersChange={({ query, status }) => go(
+            { view: "apps", id: null, params: { ...(query ? { q: query } : {}), ...(status !== "all" ? { status } : {}) } },
+            { replace: true },
+          )}
+          onDeploy={() => go({ view: "new", id: null })}
+          onOpen={(id, tab) => go({ view: "app", id, params: tab && tab !== "summary" ? { tab } : undefined })}
+        />
+      ) : pageView.view === "machines" ? (
+        <Machines
+          machines={environments}
+          ready={environmentsReady}
+          metrics={metrics}
+          query={pageView.params?.q ?? ""}
+          status={pageView.params?.status ?? "all"}
+          onFiltersChange={({ query, status }) => go(
+            { view: "machines", id: null, params: { ...(query ? { q: query } : {}), ...(status !== "all" ? { status } : {}) } },
+            { replace: true },
+          )}
+          onCreate={() => go({ view: "environment-new", id: null })}
+          onOpen={(id) => go({ view: "environments", id })}
+        />
+      ) : pageView.view === "databases" ? (
+        <Databases
+          apps={apps}
+          ready={ready}
+          reload={reload}
+          query={pageView.params?.q ?? ""}
+          status={pageView.params?.status ?? "all"}
+          onFiltersChange={({ query, status }) => go(
+            { view: "databases", id: null, params: { ...(query ? { q: query } : {}), ...(status !== "all" ? { status } : {}) } },
+            { replace: true },
+          )}
+          onCreate={() => go({ view: "database-new", id: null })}
+          onOpen={(id) => go({ view: "app", id })}
+        />
+      ) : pageView.view === "database-new" ? (
         <NewDatabase reload={reload} onCancel={() => go({ view: "databases", id: null })} onCreated={(id) => go({ view: "app", id })} />
-      ) : view.view === "settings" ? (
-        <Settings id={view.id} onOpen={(id) => go({ view: "settings", id })} />
-      ) : view.view === "host" ? (
-        <Host onOpenSettings={() => go({ view: "settings", id: "access/host" })} />
-      ) : view.view === "environment-new" || (view.view === "environments" && view.id) ? (
+      ) : pageView.view === "host" ? (
+        <Host onOpenSettings={() => openSettings("access/host")} />
+      ) : pageView.view === "environment-new" || (pageView.view === "environments" && pageView.id) ? (
         <Environments
           metrics={metrics}
-          mode={view.view === "environment-new" ? "new" : "detail"}
-          selected={view.id}
+          mode={pageView.view === "environment-new" ? "new" : "detail"}
+          selected={pageView.id}
           onOpen={(id) =>
             go(id ? { view: "environments", id } : { view: "machines", id: null })
           }
         />
-      ) : view.view === "custom-images" || view.view === "custom-image" ? (
+      ) : pageView.view === "custom-images" || pageView.view === "custom-image" ? (
         <CustomImages
-          listing={view.view === "custom-images"}
-          selected={view.id}
+          listing={pageView.view === "custom-images"}
+          selected={pageView.id}
           onOpen={(id) => go({ view: "custom-image", id })}
           onList={() => go({ view: "custom-images", id: null })}
         />
-      ) : view.view === "new" ? (
+      ) : pageView.view === "new" ? (
         <NewApp
           dnsSuffix={dnsSuffix}
           reload={reload}
@@ -206,17 +290,43 @@ export function App() {
           }
         />
       ) : app?.managed_postgres ? (
-        <ManagedPostgres key={app.id} app={app} apps={apps} metrics={metrics} reload={reload} onRemoved={() => go({ view: "databases", id: null })} onOpenApp={(id) => go({ view: "app", id })} />
+        <ManagedPostgres
+          key={app.id}
+          app={app}
+          apps={apps}
+          metrics={metrics}
+          initialTab={pageView.params?.tab}
+          onTabChange={(tab) => go({ view: "app", id: app.id, params: tab === "summary" ? undefined : { tab } }, { replace: true })}
+          reload={reload}
+          onRemoved={() => {
+            if (settingsOpenRef.current) {
+              settingsPushed.current = false;
+              setBackgroundView({ view: "databases", id: null });
+            } else {
+              go({ view: "databases", id: null });
+            }
+          }}
+          onOpenApp={(id) => go({ view: "app", id })}
+        />
       ) : app && app.runtime?.kind !== "external" ? (
         <AppDetail
           key={app.id}
           app={app}
           apps={apps}
-          formRevision={signature(app)}
+          formRevision={configSignature(app)}
           dnsSuffix={dnsSuffix}
           metrics={metrics}
+          initialTab={pageView.params?.tab}
+          onTabChange={(tab) => go({ view: "app", id: app.id, params: tab === "summary" ? undefined : { tab } }, { replace: true })}
           reload={reload}
-          onRemoved={() => go({ view: "apps", id: null })}
+          onRemoved={() => {
+            if (settingsOpenRef.current) {
+              settingsPushed.current = false;
+              setBackgroundView({ view: "apps", id: null });
+            } else {
+              go({ view: "apps", id: null });
+            }
+          }}
           onOpenApp={(id) => go({ view: "app", id })}
         />
       ) : (
@@ -227,6 +337,11 @@ export function App() {
           environments={environments}
           metrics={metrics}
           onOpenApp={(id) => go({ view: "app", id })}
+          onOpenApps={(status) => go({ view: "apps", id: null, params: status ? { status } : undefined })}
+          onOpenDatabases={(status) => go({ view: "databases", id: null, params: status ? { status } : undefined })}
+          onOpenMachines={(status) => go({ view: "machines", id: null, params: status ? { status } : undefined })}
+          onOpenRoutes={() => go({ view: "routes", id: null })}
+          onOpenDns={() => go({ view: "dns", id: null })}
           onOpenEnvironment={(id) => go({ view: "environments", id })}
           onDeploy={() => go({ view: "new", id: null })}
           onNewDatabase={() => go({ view: "database-new", id: null })}
@@ -235,30 +350,40 @@ export function App() {
           onOpenSubject={openSubject}
         />
       )}
+      <SettingsDialog
+        open={settingsOpen}
+        id={settingsOpen ? view.id : null}
+        openerRef={settingsOpener}
+        onClose={closeSettings}
+      />
+      <QuickSwitcher
+        open={quickOpen}
+        onOpenChange={setQuickOpen}
+        apps={apps}
+        environments={environments}
+        manageHost={manageHost}
+        onNavigate={(next) => {
+          if (next.view === "settings") openSettings(next.id ?? "general");
+          else go(next);
+        }}
+      />
       <OperationOutcomes environments={environments} />
     </Shell>
   );
 }
 
-/** What the detail is showing. A poll that changes none of it changes nothing. */
-function signature(app: import("./lib/types.js").App): string {
+function configSignature(app: import("./lib/types.js").App): string {
   return [
-    app.status,
     app.name,
     app.image,
     JSON.stringify(app.runtime ?? null),
     JSON.stringify(app.publication ?? null),
     JSON.stringify(app.network_policy ?? null),
     JSON.stringify(app.git ?? null),
-    JSON.stringify(app.git_build ?? null),
     app.hostname,
     (app.aliases ?? []).join(","),
-    JSON.stringify(app.last_error ?? null),
     app.compose ?? "",
     app.web_service ?? "",
     app.web_port ?? "",
-    (app.services ?? [])
-      .map((service) => `${service.service}:${service.state}`)
-      .join(","),
   ].join("|");
 }

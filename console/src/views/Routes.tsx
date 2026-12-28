@@ -1,6 +1,6 @@
 import { useState } from "react";
 import {
-  Button, ListPage, Search, Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+  ListPage, Search, Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@momoi-labs/kiso-react";
 
 import { Icon } from "../components/Icon.js";
@@ -41,8 +41,6 @@ export function Routes({ apps, ready, dnsSuffix, reload, onOpenApp }: {
   // A redirect the route dialog can say opens there; one written as a pattern opens in the pattern editor.
   const editRedirect = ({ app, rule, index }: RedirectEntry) =>
     redirectDraft(rule) ? setEditor({ app, redirect: index }) : setRedirectEditor({ app, index });
-  const filtering = query.trim() !== "" || application !== "all" || kind !== "all";
-  const clear = () => { setQuery(""); setApplication("all"); setKind("all"); };
 
   return (
     <>
@@ -52,7 +50,7 @@ export function Routes({ apps, ready, dnsSuffix, reload, onOpenApp }: {
         empty={{ title: "No routes yet", text: "Add a route to an Application with a Hostname, or to an External app on your LAN." }}
         count={`${visible.length + redirects.length} of ${total} routes`}
         filters={<div className="list-filters">
-          <Search aria-label="Search routes" placeholder="Search routes..." value={query} onChange={(event) => setQuery(event.target.value)} />
+          <Search aria-label="Search routes" placeholder="Search routes…" value={query} onChange={(event) => setQuery(event.target.value)} />
           <Select value={application} onValueChange={setApplication}>
             <SelectTrigger aria-label="Filter by application"><SelectValue /></SelectTrigger>
             <SelectContent>
@@ -69,13 +67,13 @@ export function Routes({ apps, ready, dnsSuffix, reload, onOpenApp }: {
               <SelectItem value="redirect">Redirect</SelectItem>
             </SelectContent>
           </Select>
-          {filtering ? <Button size="sm" variant="ghost" onClick={clear}>Clear filters</Button> : null}
         </div>}>
         <RouteRows routes={visible} redirects={redirects} ready showApplication
           onEditRedirect={editRedirect}
           reload={reload}
           onEdit={(route) => setEditor({ app: route.app, route })}
-          onOpenApp={onOpenApp} />
+          onOpenApp={onOpenApp}
+          onReset={query.trim() !== "" || application !== "all" || kind !== "all" ? () => { setQuery(""); setApplication("all"); setKind("all"); } : undefined} />
       </ListPage>
       {!ready || total ? <details className="disclosure">
         <summary>How the proxy picks a route</summary>

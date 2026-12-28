@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="en"
   data-theme="light"
-  data-accent="stone"
-  data-neutral="snes"
+  data-accent="aresta"
+  data-neutral="aresta"
   data-primary="accent"
   data-typeface="inter"
   data-technical-text="mono"
@@ -15,10 +15,10 @@
   data-border-style="solid"
   data-shadow-style="none"
   data-corner-style="rounded"
-  data-corner-marks="brackets"
-  data-corner-size="small"
+  data-corner-marks="none"
+  data-corner-size="medium"
   data-mark-size="medium"
-  data-visual-style="default"
+  data-visual-style="aresta"
   data-outer-shadow-style="inherit"
   data-outer-border-style="solid"
   data-outer-corner-style="inherit"
@@ -26,8 +26,8 @@
   data-frame-scope="all"
   data-mark-scope="panels"
   data-shadow-scope="first"
-  data-mark-clearance="sheet"
-  data-background-style="guides"
+  data-mark-clearance="normal"
+  data-background-style="solid"
   data-background-strength="quiet"
   data-background-placement="both"
   data-diagram-background-style="inherit"
@@ -53,21 +53,25 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32">
   <link rel="icon" href="/icon-512.png" type="image/png" sizes="512x512">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600&family=JetBrains+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
   <title>self-host console</title>
   <script>
-    /* Runs before the body parses, so the stored theme is on :root for the
-       first paint and there is no flash of the wrong theme. */
     try {
       var stored = localStorage.getItem("kiso-theme");
       if (stored === "light" || stored === "dark") document.documentElement.dataset.theme = stored;
       else if (stored === "system") delete document.documentElement.dataset.theme;
+      var meta = document.querySelector && document.querySelector('meta[name="theme-color"]');
+      if (meta) {
+        var dark = stored === "dark" || (stored === "system" && typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches);
+        meta.setAttribute("content", dark ? "#1e1e1e" : "#ffffff");
+      }
     } catch (cause) {}
   </script>
 </head>

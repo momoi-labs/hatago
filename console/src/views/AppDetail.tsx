@@ -1,4 +1,4 @@
-import { Suspense, lazy, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Lifecycle,
@@ -57,6 +57,8 @@ export function AppDetail({
   formRevision,
   dnsSuffix,
   metrics,
+  initialTab,
+  onTabChange,
   reload,
   onRemoved,
   onOpenApp,
@@ -66,6 +68,8 @@ export function AppDetail({
   formRevision: string;
   dnsSuffix: string;
   metrics: Metrics | null;
+  initialTab?: string;
+  onTabChange?: (tab: string) => void;
   reload: () => Promise<App[]>;
   onRemoved: () => void;
   onOpenApp: (id: string) => void;
@@ -83,8 +87,31 @@ export function AppDetail({
   const [removing, setRemoving] = useState(false);
   const removalInFlight = useRef(false);
   const samples = seriesFor(metrics, app.id);
-  const [tab, setTab] = useState(app.git && app.status === "pending" ? "last-update" : app.status === "pending" && native ? "logs" : "summary");
-  const [openedTerminal, setOpenedTerminal] = useState(false);
+  const defaultTab = app.git && app.status === "pending" ? "last-update" : app.status === "pending" && native ? "logs" : "summary";
+  const validTabs = new Set(["summary", "configuration", "logs"]);
+  if (isPublished(app)) validTabs.add("routes");
+  if (app.git) validTabs.add("last-update");
+  if (app.runtime?.kind !== "native") validTabs.add("deployments");
+  if (!native || capabilities?.terminal) validTabs.add("terminal");
+  const resolvedInitial = initialTab && validTabs.has(initialTab) ? initialTab : defaultTab;
+  const [tab, setTabState] = useState(resolvedInitial);
+  const [openedTerminal, setOpenedTerminal] = useState(resolvedInitial === "terminal");
+  const lastSyncedTab = useRef<string | undefined>(initialTab);
+  const setTab = (next: string) => {
+    lastSyncedTab.current = next === "summary" ? undefined : next;
+    setTabState(next);
+    if (next === "terminal") setOpenedTerminal(true);
+    onTabChange?.(next);
+  };
+  useEffect(() => {
+    const canResolveDeferredTerminal = initialTab === "terminal" && validTabs.has("terminal") && tab !== "terminal";
+    if (initialTab === lastSyncedTab.current && !canResolveDeferredTerminal) return;
+    lastSyncedTab.current = initialTab;
+    const next = initialTab && validTabs.has(initialTab) ? initialTab : defaultTab;
+    setTabState(next);
+    if (next === "terminal") setOpenedTerminal(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialTab, capabilities?.terminal]);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [building, setBuilding] = useState(false);
   const buildInFlight = useRef(false);
@@ -214,7 +241,7 @@ export function AppDetail({
     removalInFlight.current = true;
     setConfirming(false);
     setRemoving(true);
-    notify("neutral", "Removing application...");
+    notify("neutral", "Removing application…");
     try {
       const res = await api(`/apps/id/${encodeURIComponent(app.id)}${deleteData ? "?delete_data=true" : ""}`, { method: "DELETE" });
       if (!res.ok) {
@@ -306,7 +333,7 @@ export function AppDetail({
                 if (!removing && !removalInFlight.current) setConfirming(true);
               }}
             >
-              {removing ? "Removing..." : "Remove application"}
+              {removing ? "Removing…" : "Remove application"}
             </Button>
           }
         />

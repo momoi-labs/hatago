@@ -5,18 +5,20 @@ import {
   EmptyState,
   EmptyStateDescription,
   EmptyStateTitle,
-  Form,
-  FormActions,
-  FormField,
+  Input,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
+  SettingsRow,
+  SettingsRowActions,
+  SettingsSection,
   StatusBadge,
-  Table, TableFrame,
+  Table,
   TableBody,
   TableCell,
+  TableFrame,
   TableHead,
   TableHeader,
   TableRow,
@@ -27,12 +29,10 @@ import { api, asReport, failureOf, readJson } from "../../lib/api.js";
 import { bootstrapStatusQuery, certificatesQuery } from "../../lib/queries.js";
 import type { AcmeSettings, Certificate, Report } from "../../lib/types.js";
 import type { PaneProps } from "./General.js";
-import { SettingCard } from "./SettingCard.js";
 
 const LETS_ENCRYPT = "https://acme-v02.api.letsencrypt.org/directory";
 const LETS_ENCRYPT_STAGING = "https://acme-staging-v02.api.letsencrypt.org/directory";
 
-/** The CAs the select names; anything else is a custom directory URL. */
 const authorities = [
   { value: LETS_ENCRYPT, label: "Let's Encrypt" },
   { value: LETS_ENCRYPT_STAGING, label: "Let's Encrypt staging" },
@@ -63,12 +63,6 @@ function day(seconds: number | null): string {
   return seconds === null ? "" : new Date(seconds * 1000).toLocaleDateString();
 }
 
-/**
- * The public certificates card of Settings: the ACME account every Hostname
- * outside the DNS Suffix is issued under, and how each certificate stands.
- * Saving writes the account; the daemon reads it, and the Applications'
- * Hostnames, within a minute.
- */
 export function PublicCertificates({ id }: PaneProps) {
   const queryClient = useQueryClient();
   const acmeKey = ["certificates", "acme"];
@@ -89,8 +83,6 @@ export function PublicCertificates({ id }: PaneProps) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<Report | null>(null);
 
-  // The fields start from what is saved, once, so a later read never undoes
-  // an edit in progress.
   const started = useRef(false);
   useEffect(() => {
     if (acme.data === undefined || started.current) return;
@@ -148,8 +140,6 @@ export function PublicCertificates({ id }: PaneProps) {
     try {
       const response = await api("/certificates/acme", { method: "DELETE" });
       if (!response.ok) { setError(await failureOf(response)); return; }
-      // The fields keep the account that was just turned off, so turning
-      // it on again is one Save, not a form to fill in from memory.
       queryClient.setQueryData(acmeKey, null);
       queryClient.setQueryData(["certificates"], noCertificates);
     } catch (cause) {
@@ -169,84 +159,130 @@ export function PublicCertificates({ id }: PaneProps) {
   );
 
   const rows = certificates.data ?? noCertificates;
+  const directoryInvalid = Boolean(directoryUrl.trim() && !directoryUrl.trim().startsWith("https://"));
 
   return (
-    <SettingCard id={id} title="Public certificates">
-      <Form id="public-certificates" onSubmit={(event) => void save(event)}>
-        <div className="form-body">
-          <p className="muted t-label">
-            Hostnames in the DNS zone below validate through DNS. Other Hostnames need public DNS that points to this
-            Host and port 80 open to the CA.
-          </p>
-          <Select value={authority} disabled={acme.data === undefined || saving} onValueChange={(next) => {
-            // Radix answers a value set before its items mounted with an empty
-            // change; every real choice here has a value.
-            if (!next) return;
-            setAuthority(next);
-            if (next !== "custom") setDirectoryUrl(next);
-          }}>
-            <FormField id="acme-authority" label="Certificate authority">
-              <SelectTrigger><SelectValue /></SelectTrigger>
-            </FormField>
-            <SelectContent>
-              {authorities.map((one) => <SelectItem key={one.value} value={one.value}>{one.label}</SelectItem>)}
-            </SelectContent>
-          </Select>
-          {authority === "custom" ? (
-            <FormField
-              id="acme-directory-url"
-              label="Directory URL"
-              className="mono"
-              placeholder="https://acme.example.com/directory"
-              value={directoryUrl}
-              disabled={saving}
-              onChange={(event) => setDirectoryUrl(event.target.value)}
-              error={directoryUrl.trim() && !directoryUrl.trim().startsWith("https://") ? "The directory must be an https:// URL." : null}
+    <SettingsSection
+      id={`setting-${id}`}
+      title="Public certificates"
+      description="Hostnames in the DNS zone below validate through DNS. Other Hostnames need public DNS that points to this Host and port 80 open to the CA."
+      reserveMeta={false}
+    >
+      <form id="public-certificates" onSubmit={(event) => void save(event)}>
+        {error ? <div className="settings-group-alert"><Failure failure={error} /></div> : null}
+        {acme.error ? <div className="settings-group-alert"><Failure failure={acme.error} actionLabel="Retry" onAction={() => void acme.refetch()} /></div> : null}
+
+        <SettingsRow
+          title="Certificate authority"
+          controlLayout="stack"
+          control={(ids) => (
+            <Select
+              value={authority}
+              disabled={acme.data === undefined || saving}
+              onValueChange={(next) => {
+                if (!next) return;
+                setAuthority(next);
+                if (next !== "custom") setDirectoryUrl(next);
+              }}
+            >
+              <SelectTrigger id="acme-authority" aria-labelledby={ids.titleId} className="settings-input-wide">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {authorities.map((one) => <SelectItem key={one.value} value={one.value}>{one.label}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          )}
+        />
+
+        {authority === "custom" ? (
+          <SettingsRow
+            title="Directory URL"
+            description={directoryInvalid ? <span className="settings-row-error" role="alert">The directory must be an https:// URL.</span> : undefined}
+            controlLayout="stack"
+            control={(ids) => (
+              <Input
+                id="acme-directory-url"
+                aria-labelledby={ids.titleId}
+                aria-describedby={ids.descriptionId}
+                aria-invalid={directoryInvalid || undefined}
+                className="mono settings-input-wide"
+                placeholder="https://acme.example.com/directory"
+                value={directoryUrl}
+                disabled={saving}
+                onChange={(event) => setDirectoryUrl(event.target.value)}
+              />
+            )}
+          />
+        ) : null}
+
+        <SettingsRow
+          title="Contact email"
+          description="Saving shares this email with the CA and accepts its terms of service."
+          controlLayout="stack"
+          control={(ids) => (
+            <Input
+              id="acme-email"
+              aria-labelledby={ids.titleId}
+              aria-describedby={ids.descriptionId}
+              type="email"
+              className="settings-input-wide"
+              placeholder="operator@example.com"
+              autoComplete="off"
+              value={email}
+              disabled={acme.data === undefined || saving}
+              onChange={(event) => setEmail(event.target.value)}
             />
-          ) : null}
-          <FormField
-            id="acme-email"
-            label="Contact email"
-            type="email"
-            placeholder="operator@example.com"
-            autoComplete="off"
-            value={email}
-            disabled={acme.data === undefined || saving}
-            onChange={(event) => setEmail(event.target.value)}
-            hint="Saving shares this email with the CA and accepts its terms of service."
-          />
-          <FormField
-            id="acme-dns-zone"
-            label="DNS zone"
-            className="mono"
-            placeholder="int.example.com"
-            autoComplete="off"
-            value={zone}
-            disabled={acme.data === undefined || saving}
-            onChange={(event) => setZone(event.target.value)}
-            hint="Optional deSEC zone for validation without port 80. Clear it to use port 80 instead."
-          />
-          <FormField
-            id="acme-dns-token"
-            label="deSEC token"
-            type="password"
-            className="mono"
-            autoComplete="new-password"
-            placeholder={tokenSet ? "Saved. Type to replace it." : ""}
-            value={token}
-            disabled={acme.data === undefined || saving || zone.trim() === ""}
-            onChange={(event) => setToken(event.target.value)}
-            hint="A deSEC token limited to TXT records in this zone. It is not shown again after saving."
-          />
-          {error ? <Failure failure={error} /> : null}
-          {acme.error ? <Failure failure={acme.error} actionLabel="Retry" onAction={() => void acme.refetch()} /> : null}
+          )}
+        />
+
+        <SettingsRow
+          title="DNS zone"
+          description="Optional deSEC zone for validation without port 80. Clear it to use port 80 instead."
+          controlLayout="stack"
+          control={(ids) => (
+            <Input
+              id="acme-dns-zone"
+              aria-labelledby={ids.titleId}
+              aria-describedby={ids.descriptionId}
+              className="mono settings-input-wide"
+              placeholder="int.example.com"
+              autoComplete="off"
+              value={zone}
+              disabled={acme.data === undefined || saving}
+              onChange={(event) => setZone(event.target.value)}
+            />
+          )}
+        />
+
+        <SettingsRow
+          title="deSEC token"
+          description="A deSEC token limited to TXT records in this zone. It is not shown again after saving."
+          controlLayout="stack"
+          control={(ids) => (
+            <Input
+              id="acme-dns-token"
+              aria-labelledby={ids.titleId}
+              aria-describedby={ids.descriptionId}
+              type="password"
+              className="mono settings-input-wide"
+              autoComplete="new-password"
+              placeholder={tokenSet ? "Saved. Type to replace it." : ""}
+              value={token}
+              disabled={acme.data === undefined || saving || zone.trim() === ""}
+              onChange={(event) => setToken(event.target.value)}
+            />
+          )}
+        />
+
+        <div className="settings-group-footer">
+          <SettingsRowActions status={message}>
+            {dirty ? <Button size="sm" type="button" disabled={saving} onClick={() => reset(saved)}>Discard</Button> : null}
+            {enabled ? <Button size="sm" type="button" variant="ghost" className="btn-danger-ghost" disabled={saving} onClick={() => void turnOff()}>Turn off</Button> : null}
+            <Button size="sm" variant="primary" type="submit" disabled={saving || !dirty || !valid}>Save</Button>
+          </SettingsRowActions>
         </div>
-        <FormActions tone={dirty ? "warning" : "neutral"} message={message}>
-          {dirty ? <Button size="sm" type="button" disabled={saving} onClick={() => reset(saved)}>Discard</Button> : null}
-          {enabled ? <Button size="sm" type="button" variant="ghost" className="btn-danger-ghost" disabled={saving} onClick={() => void turnOff()}>Turn off</Button> : null}
-          <Button size="sm" variant="primary" type="submit" disabled={saving || !dirty || !valid}>Save</Button>
-        </FormActions>
-      </Form>
+      </form>
 
       {enabled && certificates.isSuccess && rows.length === 0 ? (
         <div className="empty-frame"><EmptyState variant="first-run">
@@ -254,31 +290,33 @@ export function PublicCertificates({ id }: PaneProps) {
           <EmptyStateDescription>Give an Application a Hostname outside .{suffix ?? "the Suffix"} and it shows here within a minute.</EmptyStateDescription>
         </EmptyState></div>
       ) : enabled && rows.length ? (
-        <TableFrame frame="none">
-          <Table aria-label="Public certificates">
-            <TableHeader>
-              <TableRow>
-                <TableHead scope="col">Hostname</TableHead>
-                <TableHead scope="col">Status</TableHead>
-                <TableHead scope="col">Expires</TableHead>
-                <TableHead scope="col">Renews</TableHead>
-                <TableHead scope="col">Last error</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {rows.map((certificate) => (
-                <TableRow key={certificate.hostname}>
-                  <TableCell className="mono cell-name">{certificate.hostname}</TableCell>
-                  <TableCell><StatusBadge tone={tone[certificate.state]}>{label[certificate.state]}</StatusBadge></TableCell>
-                  <TableCell>{day(certificate.expires_at)}</TableCell>
-                  <TableCell>{day(certificate.renew_at)}</TableCell>
-                  <TableCell className="muted">{certificate.last_error ?? ""}</TableCell>
+        <div className="settings-group-subpanel">
+          <TableFrame frame="none">
+            <Table aria-label="Public certificates">
+              <TableHeader>
+                <TableRow>
+                  <TableHead scope="col">Hostname</TableHead>
+                  <TableHead scope="col">Status</TableHead>
+                  <TableHead scope="col">Expires</TableHead>
+                  <TableHead scope="col">Renews</TableHead>
+                  <TableHead scope="col">Last error</TableHead>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </TableFrame>
+              </TableHeader>
+              <TableBody>
+                {rows.map((certificate) => (
+                  <TableRow key={certificate.hostname}>
+                    <TableCell className="mono cell-name">{certificate.hostname}</TableCell>
+                    <TableCell><StatusBadge tone={tone[certificate.state]}>{label[certificate.state]}</StatusBadge></TableCell>
+                    <TableCell>{day(certificate.expires_at)}</TableCell>
+                    <TableCell>{day(certificate.renew_at)}</TableCell>
+                    <TableCell className="muted">{certificate.last_error ?? ""}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </TableFrame>
+        </div>
       ) : null}
-    </SettingCard>
+    </SettingsSection>
   );
 }

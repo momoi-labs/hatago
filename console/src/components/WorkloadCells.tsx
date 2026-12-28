@@ -38,29 +38,31 @@ export function Activity({ operation }: { operation: NonNullable<Environment["op
 export function Usage({
   samples,
   unmeasured,
+  label = "Usage trend",
   value,
   render,
   className,
 }: {
   samples: AppSample[] | null;
   unmeasured?: boolean;
+  label?: string;
   value: (sample: AppSample) => number;
   render: (sample: AppSample) => string;
   className?: string;
 }) {
   if (unmeasured) {
     return (
-      <TableCell className={className ? `muted ${className}` : "muted"} title="This Host has no resource controls for native processes">Not measured</TableCell>
+      <TableCell className={className ? `muted num ${className}` : "muted num"} title="This Host has no resource controls for native processes">—</TableCell>
     );
   }
   if (!samples) {
-    return <TableCell className={className ? `muted ${className}` : "muted"}>—</TableCell>;
+    return <TableCell className={className ? `muted num ${className}` : "muted num"}>—</TableCell>;
   }
   return (
-    <TableCell className={className}>
+    <TableCell className={className ? `num ${className}` : "num"}>
       <span className="usage-inline">
         <span className="usage-value">{render(samples[samples.length - 1])}</span>
-        <Sparkline values={samples.map(value)} height={16} />
+        <Sparkline values={samples.map(value)} height={16} label={label} />
       </span>
     </TableCell>
   );

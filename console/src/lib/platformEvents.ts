@@ -51,11 +51,34 @@ export function eventSubjectHref(subject: PlatformEvent["subject"]): string | nu
   return `/console/#${prefix}-${encodeURIComponent(subject.id)}`;
 }
 
-export function filterEvents(events: readonly PlatformEvent[], query: string, status: string): PlatformEvent[] {
+export type EventDateRange = "all" | "today" | "3d" | "7d" | "older";
+
+function startOfLocalDay(date: Date, offsetDays = 0): number {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + offsetDays).getTime();
+}
+
+export function matchesEventDateRange(timestamp: string, range: EventDateRange, now = new Date()): boolean {
+  if (range === "all") return true;
+  const at = Date.parse(timestamp);
+  if (Number.isNaN(at)) return false;
+  if (range === "today") return at >= startOfLocalDay(now);
+  if (range === "3d") return at >= startOfLocalDay(now, -2);
+  if (range === "7d") return at >= startOfLocalDay(now, -6);
+  return at < startOfLocalDay(now, -6);
+}
+
+export function filterEvents(
+  events: readonly PlatformEvent[],
+  query: string,
+  status: string,
+  range: EventDateRange = "all",
+  now = new Date(),
+): PlatformEvent[] {
   const term = query.trim().toLowerCase();
   return events.filter(event =>
     `${event.subject.name} ${event.subject.service ?? ""}`.toLowerCase().includes(term)
-    && (status === "all" || event.status === status),
+    && (status === "all" || event.status === status)
+    && matchesEventDateRange(eventUpdatedAt(event), range, now),
   ).sort((a, b) => Date.parse(eventUpdatedAt(b)) - Date.parse(eventUpdatedAt(a)));
 }
 

@@ -58,7 +58,7 @@ export function RouteTable({ routes, redirects = [], total, ready = true, showAp
   );
 }
 
-export function RouteRows({ routes, redirects, ready, showApplication, reload, onEdit, onEditRedirect, onOpenApp, onRename }: {
+export function RouteRows({ routes, redirects, ready, showApplication, reload, onEdit, onEditRedirect, onOpenApp, onRename, onReset }: {
   routes: Route[];
   redirects: RedirectEntry[];
   ready: boolean;
@@ -68,6 +68,7 @@ export function RouteRows({ routes, redirects, ready, showApplication, reload, o
   onEditRedirect?: (entry: RedirectEntry) => void;
   onOpenApp?: (id: string) => void;
   onRename?: () => void;
+  onReset?: () => void;
 }) {
   const notify = useToast();
   const [removing, setRemoving] = useState<Route | null>(null);
@@ -127,7 +128,12 @@ export function RouteRows({ routes, redirects, ready, showApplication, reload, o
         {!ready ? [0, 1, 2].map((row) => (
           <TableRow key={row}>{Array.from({ length: columns }, (_, cell) => <TableCell key={cell}><Skeleton /></TableCell>)}</TableRow>
         )) : routes.length === 0 && redirects.length === 0 ? (
-          <TableRow><TableCell colSpan={columns}>No routes match your filters.</TableCell></TableRow>
+          <TableRow><TableCell colSpan={columns}>
+            <div className="filter-empty-row">
+              <span>No routes match your filters.</span>
+              {onReset ? <Button size="sm" variant="ghost" onClick={onReset}>Reset filters</Button> : null}
+            </div>
+          </TableCell></TableRow>
         ) : routes.map((route) => (
           <TableRow key={route.key}>
             <TableCell>

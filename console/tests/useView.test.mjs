@@ -54,3 +54,27 @@ test("a hash is a list only when it is the whole hash", () => {
   assert.deepEqual(viewFromHash("#app-s1"), { view: "app", id: "s1" });
   assert.notEqual(viewFromHash("#apps").view, "app");
 });
+
+test("hashes carry optional query parameters for filters and tabs", () => {
+  assert.deepEqual(viewFromHash("#apps?status=stopped&q=mochi"), {
+    view: "apps",
+    id: null,
+    params: { q: "mochi", status: "stopped" },
+  });
+  assert.equal(
+    hashFor({ view: "apps", id: null, params: { status: "stopped", q: "mochi" } }),
+    "#apps?q=mochi&status=stopped",
+  );
+  assert.deepEqual(viewFromHash("#app-abc123?tab=logs"), {
+    view: "app",
+    id: "abc123",
+    params: { tab: "logs" },
+  });
+  assert.equal(hashFor({ view: "app", id: "abc123", params: { tab: "logs" } }), "#app-abc123?tab=logs");
+  assert.equal(hashFor({ view: "apps", id: null, params: {} }), "#apps");
+  assert.deepEqual(viewFromHash("#databases?status=failed"), {
+    view: "databases",
+    id: null,
+    params: { status: "failed" },
+  });
+});
