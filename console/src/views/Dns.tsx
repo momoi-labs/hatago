@@ -91,7 +91,7 @@ export function Dns({ applications, machines, onOpenApplication, onOpenVirtualMa
         empty={{ title: "No records yet", text: "Create a Record, or check the Zone diagnostics below." }}
         count={inventory === null ? "No records loaded" : `${visible.length} of ${rows.length} records`}
         filters={<div className="list-filters">
-          <Search aria-label="Search records" placeholder="Search records..." value={query} onChange={event => setQuery(event.target.value)} />
+          <Search aria-label="Search records" placeholder="Search records…" value={query} onChange={event => setQuery(event.target.value)} />
           <Select value={owner} onValueChange={setOwner}>
             <SelectTrigger aria-label="Filter record owner"><SelectValue /></SelectTrigger>
             <SelectContent>
@@ -102,7 +102,6 @@ export function Dns({ applications, machines, onOpenApplication, onOpenVirtualMa
               <SelectItem value="operator">Operator</SelectItem>
             </SelectContent>
           </Select>
-          {filtering ? <Button size="sm" variant="ghost" onClick={() => { setQuery(""); setOwner("all"); }}>Clear filters</Button> : null}
         </div>}>
         <TableHeader><TableRow>
           <TableHead>Name</TableHead><TableHead>Record Type</TableHead><TableHead>Value</TableHead>
@@ -110,7 +109,7 @@ export function Dns({ applications, machines, onOpenApplication, onOpenVirtualMa
         </TableRow></TableHeader>
         <TableBody>
           {inventory === null ? <TableRow><TableCell colSpan={7}>Could not load records.</TableCell></TableRow>
-            : visible.length === 0 ? <TableRow><TableCell colSpan={7}>No records match your filters.</TableCell></TableRow> : visible.map(row => (
+            : visible.length === 0 ? <TableRow><TableCell colSpan={7}><div className="filter-empty-row"><span>No records match your filters.</span>{filtering ? <Button size="sm" variant="ghost" onClick={() => { setQuery(""); setOwner("all"); }}>Reset filters</Button> : null}</div></TableCell></TableRow> : visible.map(row => (
             <TableRow key={`${row.name}/${row.type}`}>
               <TableCell className="mono">{row.name}</TableCell>
               <TableCell>{row.type}</TableCell>

@@ -137,13 +137,17 @@ export function ApiKeys({ id }: PaneProps) {
   const createdOn = (key: ApiKey) => (key.created_at ? day(key.created_at) : <span className="muted">At init</span>);
 
   return (
-    <SettingCard id={id} title="API keys" actions={
-      <Button size="sm" variant="primary" onClick={() => setCreating(true)}>
-        <Icon name="plus" />
-        New key
-      </Button>
-    }>
-      {empty ? null : <p className="muted t-label">Agent keys work only on this Host's tailnet name.</p>}
+    <SettingCard
+      id={id}
+      title="API keys"
+      description={empty ? undefined : "Agent keys work only on this Host's tailnet name."}
+      actions={
+        <Button size="sm" variant="primary" onClick={() => setCreating(true)}>
+          <Icon name="plus" />
+          New key
+        </Button>
+      }
+    >
       {created ? (
         <Alert variant="info">
           <Icon name="info" size="md" />

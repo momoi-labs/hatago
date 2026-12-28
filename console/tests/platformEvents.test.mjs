@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { eventActionLabel, eventSource, eventSubjectHref, filterEvents, eventUpdatedAt, pageItems } from "../src/lib/platformEvents.ts";
+import { eventActionLabel, eventSource, eventSubjectHref, filterEvents, eventUpdatedAt, matchesEventDateRange, pageItems } from "../src/lib/platformEvents.ts";
 
 test("resource links target existing console pages by stable ID", () => {
   assert.equal(eventSubjectHref({ kind: "application", id: "app-123", name: "renamed" }), "/console/#app-app-123");
@@ -56,4 +56,37 @@ test("an event names MCP or an agent key as its source, and nothing for a person
   assert.equal(eventSource({ actorKind: "person", via: "api" }), null);
   assert.equal(eventSource({ actorKind: "system" }), null);
   assert.equal(eventSource({}), null);
+});
+
+test("date ranges partition events into today, last 3 days, last 7 days, and older", () => {
+  const now = new Date(2026, 11, 28, 15, 0, 0);
+  const ts = (daysAgo, hour = 10) => new Date(2026, 11, 28 - daysAgo, hour, 0, 0).toISOString();
+
+  assert.equal(matchesEventDateRange(ts(0), "today", now), true);
+  assert.equal(matchesEventDateRange(ts(1), "today", now), false);
+
+  assert.equal(matchesEventDateRange(ts(0), "3d", now), true);
+  assert.equal(matchesEventDateRange(ts(2), "3d", now), true);
+  assert.equal(matchesEventDateRange(ts(3), "3d", now), false);
+
+  assert.equal(matchesEventDateRange(ts(6), "7d", now), true);
+  assert.equal(matchesEventDateRange(ts(7), "7d", now), false);
+
+  assert.equal(matchesEventDateRange(ts(6), "older", now), false);
+  assert.equal(matchesEventDateRange(ts(7), "older", now), true);
+  assert.equal(matchesEventDateRange(ts(30), "older", now), true);
+});
+
+test("date ranges use local calendar days across daylight-saving transitions", () => {
+  const springNow = new Date(2026, 2, 9, 12, 0, 0);
+  const mar6Late = new Date(2026, 2, 6, 23, 30, 0).toISOString();
+  const mar7Early = new Date(2026, 2, 7, 0, 30, 0).toISOString();
+  assert.equal(matchesEventDateRange(mar6Late, "3d", springNow), false);
+  assert.equal(matchesEventDateRange(mar7Early, "3d", springNow), true);
+
+  const fallNow = new Date(2026, 10, 2, 12, 0, 0);
+  const oct30Late = new Date(2026, 9, 30, 23, 30, 0).toISOString();
+  const oct31Early = new Date(2026, 9, 31, 0, 30, 0).toISOString();
+  assert.equal(matchesEventDateRange(oct30Late, "3d", fallNow), false);
+  assert.equal(matchesEventDateRange(oct31Early, "3d", fallNow), true);
 });

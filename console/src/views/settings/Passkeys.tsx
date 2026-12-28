@@ -69,13 +69,17 @@ export function Passkeys({ id }: PaneProps) {
   }
 
   return (
-    <SettingCard id={id} title="Passkeys" actions={
-      <Button size="sm" variant="primary" onClick={() => setAdding(true)}>
-        <Icon name="plus" />
-        Add passkey
-      </Button>
-    }>
-      <p className="muted t-label">Passkeys log you in to the console. Keep a second one as a backup.</p>
+    <SettingCard
+      id={id}
+      title="Passkeys"
+      description="Passkeys log you in to the console. Keep a second one as a backup."
+      actions={
+        <Button size="sm" variant="primary" onClick={() => setAdding(true)}>
+          <Icon name="plus" />
+          Add passkey
+        </Button>
+      }
+    >
       {last ? (
         <Alert variant="info">
           <Icon name="info" size="md" />

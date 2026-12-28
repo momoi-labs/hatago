@@ -8,40 +8,50 @@ export const settingsSections = [
     id: "general",
     title: "General",
     settings: [
-      { id: "applications", title: "Applications" },
-      { id: "native-build-limits", title: "Native Git build limits" },
-      { id: "build-timeouts", title: "Docker build timeouts" },
-      { id: "audit-history", title: "Audit history" },
+      { id: "applications", title: "Applications", keywords: "pull newer images rewrite host defaults" },
+      { id: "native-build-limits", title: "Native Git build limits", keywords: "mise mib source payload files native" },
+      { id: "build-timeouts", title: "Docker build timeouts", keywords: "docker image build timeout duration" },
+      { id: "audit-history", title: "Audit history", keywords: "events retention max age logs" },
     ],
   },
   {
     id: "access",
     title: "Access",
     settings: [
-      { id: "passkeys", title: "Passkeys" },
-      { id: "api-keys", title: "API keys" },
-      { id: "host", title: "Host" },
-      { id: "git-connections", title: "Git connections" },
+      { id: "passkeys", title: "Passkeys", keywords: "auth webauthn login security" },
+      { id: "api-keys", title: "API keys", keywords: "token cli mcp agent person key" },
+      { id: "host", title: "Host", keywords: "terminal remote screen vnc shell" },
+      { id: "git-connections", title: "Git connections", keywords: "github oauth app token repository" },
     ],
   },
   {
     id: "network",
     title: "Network",
     settings: [
-      { id: "your-host", title: "Your Host" },
-      { id: "public-certificates", title: "Public certificates" },
+      { id: "your-host", title: "Your Host", keywords: "dns domain suffix ip forwarders lan" },
+      { id: "public-certificates", title: "Public certificates", keywords: "tls ssl acme https desec renewal" },
     ],
   },
   {
     id: "backups",
     title: "Backups and tasks",
     settings: [
-      { id: "backup-storage", title: "Backup storage" },
-      { id: "maintenance-window", title: "Maintenance window" },
-      { id: "scheduled-tasks", title: "Scheduled tasks" },
+      { id: "backup-storage", title: "Backup storage", keywords: "s3 bucket endpoint pgbackrest postgres" },
+      { id: "maintenance-window", title: "Maintenance window", keywords: "hours schedule postgres window" },
+      { id: "scheduled-tasks", title: "Scheduled tasks", keywords: "prune cron cleanup schedule" },
     ],
   },
 ] as const;
+
+export function settingMatches(
+  sectionTitle: string,
+  setting: { id: string; title: string; keywords: string },
+  query: string,
+): boolean {
+  const term = query.trim().toLowerCase();
+  if (!term) return true;
+  return `${sectionTitle} ${setting.title} ${setting.keywords} ${setting.id}`.toLowerCase().includes(term);
+}
 
 export type SettingsSectionId = (typeof settingsSections)[number]["id"];
 export type SettingId = (typeof settingsSections)[number]["settings"][number]["id"];

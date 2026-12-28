@@ -1,16 +1,14 @@
-import { useRef, useState } from "react";
 import {
   Button,
-  CommandPalette,
-  CommandPaletteEmpty,
-  CommandPaletteInput,
-  CommandPaletteItem,
-  CommandPaletteList,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
 } from "@momoi-labs/kiso-react";
 
 import { Icon } from "./Icon.js";
 
-/** Choose a creation form without leaving the current screen to search for it. */
+/** Choose a creation form without leaving the current screen. */
 export function CreateResource({
   onDeploy,
   onCreateMachine,
@@ -20,56 +18,26 @@ export function CreateResource({
   onCreateMachine: () => void;
   onCreateDatabase: () => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const trigger = useRef<HTMLButtonElement>(null);
-  const actions = [
-    { label: "Deploy application", run: onDeploy },
-    { label: "New database", run: onCreateDatabase },
-    { label: "New virtual machine", run: onCreateMachine },
-  ].filter((action) => action.label.toLowerCase().includes(query.trim().toLowerCase()));
-
-  const changeOpen = (next: boolean) => {
-    setOpen(next);
-    if (next) setQuery("");
-    else requestAnimationFrame(() => trigger.current?.focus());
-  };
-
   return (
-    <>
-      <Button
-        ref={trigger}
-        size="sm"
-        variant="primary"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        onClick={() => changeOpen(true)}
-      >
-        <Icon name="plus" />
-        Create
-      </Button>
-      <CommandPalette label="Create resource" open={open} onOpenChange={changeOpen}>
-        <CommandPaletteInput
-          aria-label="Find a creation action"
-          placeholder="What would you like to create?"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-        />
-        <CommandPaletteList>
-          {actions.map((action) => (
-            <CommandPaletteItem
-              key={action.label}
-              onSelect={() => {
-                changeOpen(false);
-                action.run();
-              }}
-            >
-              {action.label}
-            </CommandPaletteItem>
-          ))}
-          {actions.length === 0 && <CommandPaletteEmpty>No matching actions</CommandPaletteEmpty>}
-        </CommandPaletteList>
-      </CommandPalette>
-    </>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button size="sm" variant="primary">
+          <Icon name="plus" />
+          Create
+          <Icon name="chevron-down" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem onSelect={onDeploy}>
+          <span className="menu-row"><Icon name="layers" />Deploy application</span>
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={onCreateDatabase}>
+          <span className="menu-row"><Icon name="database" />New database</span>
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={onCreateMachine}>
+          <span className="menu-row"><Icon name="server" />New virtual machine</span>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

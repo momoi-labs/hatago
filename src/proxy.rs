@@ -561,12 +561,17 @@ pub async fn bind(
         .await
         .context("bind HTTP listener")?;
 
+    let https_addr = https_listener.local_addr()?;
     let http_setup_router = config.console_hostname.as_ref().map(|host| {
-        crate::console::http_setup_router(host.clone(), config.cert_path.with_file_name("ca.pem"))
+        crate::console::http_setup_router(
+            host.clone(),
+            https_addr.port(),
+            config.cert_path.with_file_name("ca.pem"),
+        )
     });
 
     Ok(Bound {
-        https_addr: https_listener.local_addr()?,
+        https_addr,
         http_addr: http_listener.local_addr()?,
         https_listener,
         http_listener,
@@ -2038,7 +2043,19 @@ mod integration {
         let info: serde_json::Value = response.json().await.unwrap();
         assert_eq!(info["console_hostname"], "console.home.lan");
         assert_eq!(info["dns_suffix"], "home.lan");
-        assert_eq!(info.as_object().unwrap().len(), 3);
+        assert_eq!(
+            info["console_url"],
+            format!("https://console.home.lan:{}", https_addr.port())
+        );
+        assert_eq!(info["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(info["host_os"], std::env::consts::OS);
+        assert_eq!(info["host_arch"], std::env::consts::ARCH);
+        assert!(
+            info["binary_sha256"]
+                .as_str()
+                .is_some_and(|h| h.len() == 64)
+        );
+        assert_eq!(info.as_object().unwrap().len(), 8);
         let ca = client
             .get(format!("{base}/setup/ca.pem"))
             .send()

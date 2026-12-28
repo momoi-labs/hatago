@@ -24,7 +24,7 @@ import {
 } from "../lib/runSteps.js";
 import { useMediaQuery } from "../lib/useMediaQuery.js";
 
-const startedFormat = new Intl.DateTimeFormat("en-GB", {
+const startedFormat = new Intl.DateTimeFormat(undefined, {
   day: "2-digit",
   month: "short",
   hour: "2-digit",

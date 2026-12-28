@@ -65,3 +65,23 @@ test("the breadcrumb root names the DNS suffix and falls back to Console", () =>
   assert.match(unset, /<a[^>]*href="\/console\/"[^>]*>Console<\/a>/);
   assert.doesNotMatch(unset, /console-dns/);
 });
+
+test("the top bar status shows health without inline build version noise", () => {
+  const html = render();
+  const status = html.match(/class="app-shell-status"[\s\S]*?<\/div>/)?.[0] ?? "";
+  assert.match(status, />Healthy</);
+  assert.doesNotMatch(status, />0\.4\.0</);
+});
+
+test("the top bar renders the quick switcher trigger when provided", () => {
+  const html = renderToStaticMarkup(createElement(Shell, {
+    crumb: "Overview", dnsSuffix: "home.lan", healthy: true, degraded: false, version: "0.4.0",
+    onOpenQuickSwitcher: () => {},
+    overview: { href: "/console/", active: true },
+    apps: { href: "/console/#apps", active: false },
+    machines: { href: "/console/#machines", active: false },
+    children: null,
+  }));
+  assert.match(html, /class="quick-trigger"/);
+  assert.match(html, /Quick switcher/);
+});

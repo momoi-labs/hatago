@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   Button,
   Checkbox,
+  Disclosure,
   Form,
   FormActions,
   FormField,
@@ -163,7 +164,7 @@ export function AppForm({
   const [unpublished, setUnpublished] = useState(saved.unpublished);
   const [consumers, setConsumers] = useState(saved.consumers);
   const [makePrivate, setMakePrivate] = useState(saved.makePrivate);
-  const [gitDomains, setGitDomains] = useState(false);
+  const [domainsOpen, setDomainsOpen] = useState(false);
   const portEdited = useRef(false);
   // Starts where the Platform setting is; this redeploy can go the other way.
   const settings = useQuery({ ...settingsQuery, enabled: !creating });
@@ -395,7 +396,7 @@ export function AppForm({
     if (report.error.startsWith("invalid Application Hostname:")) {
       const onAlias = sent.some((alias) => report.error.includes(`'${alias}'`));
       setErrors({ [onAlias ? "aliases" : "hostname"]: asReport(report).error });
-      setGitDomains(true);
+      setDomainsOpen(true);
       (onAlias ? aliasesField : hostnameField).current?.focus();
       return;
     }
@@ -685,10 +686,9 @@ export function AppForm({
         webService={webService} onWebServiceChange={chooseGitService}
         unpublished={unpublished} onUnpublishedChange={setUnpublished} dnsSuffix={dnsSuffix}
         routingFields={!unpublished && (!creating || gitSetup) ? creating ? (
-          <details className="disclosure" open={gitDomains} onToggle={(event) => setGitDomains(event.currentTarget.open)}>
-            <summary>Domain settings</summary>
+          <Disclosure summary="Domain settings (optional)" open={domainsOpen} onToggle={(event) => setDomainsOpen(event.currentTarget.open)}>
             <div className="git-settings-fields">{routingFields}</div>
-          </details>
+          </Disclosure>
         ) : routingFields : null}
       /> : source === "compose" ? composeFields : source === "custom-image" ? (
         <>
@@ -708,7 +708,7 @@ export function AppForm({
                   setCustomImageTag(selected.image);
                 }
               }}>
-              <option value="">{customImagesLoading ? "Loading images..." : "Select a saved image"}</option>
+              <option value="">{customImagesLoading ? "Loading images…" : "Select a saved image"}</option>
               {customImageTag && !customImages.some((image) => image.image === customImageTag) ? (
                 <option value={customImageTag}>Deployed build: {customImageTag}</option>
               ) : null}
@@ -748,7 +748,13 @@ export function AppForm({
         </>
       ) : imageField}
 
-      {source !== "git" && routed ? routingFields : null}
+      {source !== "git" && routed ? (
+        creating ? (
+          <Disclosure summary="Domain settings (optional)" open={domainsOpen} onToggle={(event) => setDomainsOpen(event.currentTarget.open)}>
+            <div className="stack">{routingFields}</div>
+          </Disclosure>
+        ) : routingFields
+      ) : null}
       {granting ? <PrivateAccessField app={app} apps={apps} value={consumers} onChange={setConsumers}
         makePrivate={makePrivate} onMakePrivate={setMakePrivate} disabled={submitting} /> : null}
 
@@ -764,7 +770,7 @@ export function AppForm({
           </Button>
           {source !== "git" || gitSetup || gitMode === "url" ? <Button size="sm" variant="primary" type="submit"
             disabled={submitting || checkingGit || source === "custom-image" && (!customImageId || !customImageTag || customImagesLoading || !!customImagesFailure) || source === "git" && (!git.repository.trim() || gitSetup && gitReviewed && (!recipeChosen || !unpublished && (!Number.isInteger(Number(port)) || Number(port) < 1 || Number(port) > 65535)))}>
-            {source === "git" ? checkingGit ? "Checking..." : gitReviewed && recipeChosen ? "Build and deploy" : gitSetup ? "Check repository" : "Continue" : "Deploy"}
+            {source === "git" ? checkingGit ? "Checking…" : gitReviewed && recipeChosen ? "Build and deploy" : gitSetup ? "Check repository" : "Continue" : "Deploy"}
           </Button> : null}
         </FormActions>
       ) : (

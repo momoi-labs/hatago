@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  countOf, errorRate, failedCounts, needsAttention, perMinute, tallies, topWorkloads,
+  attentionWorkloads, countOf, errorRate, eventSummaryText, failedCounts,
+  groupRecentEvents, needsAttention, perMinute, tallies, topWorkloads,
 } from "../src/lib/overview.ts";
 
 const app = (id, more = {}) => ({ id, name: id, status: "running", ...more });
@@ -77,4 +78,57 @@ test("a count names one thing or many", () => {
   assert.equal(countOf(1, "app"), "1 app");
   assert.equal(countOf(0, "app"), "0 apps");
   assert.equal(countOf(2, "entry", "entries"), "2 entries");
+});
+
+test("attention workloads list failed first, then stopped, skipping running", () => {
+  const list = [
+    app("web", { status: "running" }),
+    app("idle", { status: "stopped" }),
+    app("broken", { status: "failed" }),
+  ];
+  assert.deepEqual(
+    attentionWorkloads(list, [machine("dev")], null).map((row) => [row.name, row.status]),
+    [["broken", "failed"], ["idle", "stopped"]],
+  );
+});
+
+test("recent activity groups consecutive completed lifecycle bursts and identical failures", () => {
+  const ev = (id, action, status, subjectId, more = {}) => ({
+    id,
+    action,
+    status,
+    occurredAt: "2026-01-01T00:00:00Z",
+    description: "Action completed.",
+    subject: { kind: "application", id: subjectId, name: subjectId },
+    ...more,
+  });
+  const grouped = groupRecentEvents([
+    ev("1", "start", "completed", "strata"),
+    ev("2", "restart", "completed", "strata"),
+    ev("3", "stop", "completed", "strata"),
+    ev("4", "create", "failed", "mochi", { error: { error: "boom", caused_by: [] } }),
+    ev("5", "create", "failed", "mochi", { error: { error: "boom", caused_by: [] } }),
+    ev("6", "start", "running", "strata"),
+  ]);
+  assert.deepEqual(
+    grouped.map((g) => [g.event.id, g.count]),
+    [["1", 3], ["4", 2], ["6", 1]],
+  );
+});
+
+test("eventSummaryText drops boilerplate completion text and surfaces failures or actors", () => {
+  assert.equal(eventSummaryText({
+    id: "1", action: "start", status: "completed", occurredAt: "", description: "Action completed.",
+    subject: { kind: "application", id: "a", name: "a" },
+  }), null);
+  assert.equal(eventSummaryText({
+    id: "2", action: "start", status: "completed", occurredAt: "", description: "Action completed.",
+    apiName: "seba", via: "mcp",
+    subject: { kind: "application", id: "a", name: "a" },
+  }), "seba · MCP");
+  assert.equal(eventSummaryText({
+    id: "3", action: "create", status: "failed", occurredAt: "", description: "Failed",
+    error: { error: "port in use", caused_by: [] },
+    subject: { kind: "application", id: "a", name: "a" },
+  }), "port in use");
 });

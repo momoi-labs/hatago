@@ -21,7 +21,7 @@ import { DatabaseImports } from "../components/DatabaseImports.js";
 import { DatabaseOperation } from "../components/DatabaseOperation.js";
 import { DatabaseSummary } from "../components/DatabaseSummary.js";
 
-export function ManagedPostgres({ app, apps, metrics, reload, onRemoved, onOpenApp }: { app: App; apps: App[]; metrics: Metrics | null; reload: () => Promise<App[]>; onRemoved: () => void; onOpenApp: (id: string) => void }) {
+export function ManagedPostgres({ app, apps, metrics, initialTab, onTabChange, reload, onRemoved, onOpenApp }: { app: App; apps: App[]; metrics: Metrics | null; initialTab?: string; onTabChange?: (tab: string) => void; reload: () => Promise<App[]>; onRemoved: () => void; onOpenApp: (id: string) => void }) {
   const notify = useToast();
   const [removalTask, setRemovalTask] = useState<string | null>(null);
   const detail = useQuery({ ...databaseQuery(app.id), refetchInterval: removalTask ? false : 3000 });
@@ -32,7 +32,21 @@ export function ManagedPostgres({ app, apps, metrics, reload, onRemoved, onOpenA
   const loadFailure = detail.error && !gone ? asReport(detail.error) : null;
   const { refetch: load } = detail;
   const [failure, setFailure] = useState<Report | null>(null);
-  const [tab, setTab] = useState(app.status === "pending" ? "last-operation" : "summary");
+  const validTabs = new Set(["summary", "connections", "imports", "backups", "last-operation", "logs"]);
+  const defaultTab = app.status === "pending" ? "last-operation" : "summary";
+  const [tab, setTabState] = useState(initialTab && validTabs.has(initialTab) ? initialTab : defaultTab);
+  const lastSyncedTab = useRef<string | undefined>(initialTab);
+  const setTab = (next: string) => {
+    lastSyncedTab.current = next === "summary" ? undefined : next;
+    setTabState(next);
+    onTabChange?.(next);
+  };
+  useEffect(() => {
+    if (initialTab === lastSyncedTab.current) return;
+    lastSyncedTab.current = initialTab;
+    setTabState(initialTab && validTabs.has(initialTab) ? initialTab : defaultTab);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialTab]);
   const [busy, setBusy] = useState(false);
   const [connectionOperation, setConnectionOperation] = useState<{ id: string; previousTask: string | null } | null>(null);
   const [operationLabel, setOperationLabel] = useState(app.status === "pending" ? "Provisioning" : "Operation");

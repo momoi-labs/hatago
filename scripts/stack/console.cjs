@@ -34,13 +34,13 @@ async function main() {
       const initial = JSON.parse(fs.readFileSync(data + '/config.json')).api_key
       await page.locator('#key').fill(initial)
       await page.locator('#passkey-name').fill('Stack ' + id)
-      await button('Create a passkey').click()
+      await button('Create passkey').click()
       const [res] = await Promise.all([
         page.waitForResponse(origin + '/account/login/finish'),
-        button('Log in with a passkey').click()
+        button('Sign in with passkey').click()
       ])
       check(res.ok() && (await res.json()).retired_root_key, 'Passkey login failed')
-      await button('Skip for now').click()
+      await button('Open console →').click()
       const retired = await fetch(api + '/whoami', {
         headers: { Authorization: 'Bearer ' + initial }, redirect: 'error'
       })

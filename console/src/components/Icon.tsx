@@ -1,6 +1,6 @@
 import {
-  Box, ChartColumn, Server, Check, Cpu, ChevronDown, ChevronUp, CircleAlert, CircleX, Clock, CornerDownRight, CornerUpRight, Database, Download, Ellipsis, Eye, EyeOff, File, GitBranch, Globe,
-  Hammer, History, Info, KeyRound, Layers, FileCode, GitCommitHorizontal, Tag, Link, Lock, LogOut, CircleUser, MemoryStick, Monitor, Plug, Plus, Route, Router, Settings, Split, SquareTerminal, User, X, type LucideIcon,
+  ArrowDown, ArrowUp, ArrowUpRight, Box, ChartColumn, Server, Check, Copy, Cpu, ChevronDown, ChevronRight, ChevronUp, CircleAlert, CircleX, Clock, CornerDownRight, CornerUpRight, Database, Download, Ellipsis, Eye, EyeOff, File, GitBranch, Globe,
+  Hammer, History, Info, KeyRound, Layers, LayoutGrid, List, FileCode, GitCommitHorizontal, Tag, Link, Lock, LogOut, CircleUser, MemoryStick, Monitor, Plug, Plus, Route, Router, ScrollText, Search, Settings, Split, SquareTerminal, User, X, type LucideIcon,
 } from "lucide-react";
 
 /**
@@ -48,10 +48,19 @@ const icons = {
   redirect: CornerUpRight,
   alias: CornerDownRight,
   "chevron-down": ChevronDown,
+  "chevron-right": ChevronRight,
   "chevron-up": ChevronUp,
+  copy: Copy,
   cpu: Cpu,
   memory: MemoryStick,
   server: Server,
+  external: ArrowUpRight,
+  grid: LayoutGrid,
+  list: List,
+  logs: ScrollText,
+  "sort-asc": ArrowUp,
+  "sort-desc": ArrowDown,
+  search: Search,
 } satisfies Record<string, LucideIcon>;
 
 export type IconName = keyof typeof icons;

@@ -10,8 +10,8 @@ import { applyTheme, currentTheme } from "../src/lib/theme.ts";
 const appearance = {
   lang: "en",
   "data-theme": "light",
-  "data-accent": "stone",
-  "data-neutral": "snes",
+  "data-accent": "aresta",
+  "data-neutral": "aresta",
   "data-primary": "accent",
   "data-typeface": "inter",
   "data-technical-text": "mono",
@@ -24,10 +24,10 @@ const appearance = {
   "data-border-style": "solid",
   "data-shadow-style": "none",
   "data-corner-style": "rounded",
-  "data-corner-marks": "brackets",
-  "data-corner-size": "small",
+  "data-corner-marks": "none",
+  "data-corner-size": "medium",
   "data-mark-size": "medium",
-  "data-visual-style": "default",
+  "data-visual-style": "aresta",
   "data-outer-shadow-style": "inherit",
   "data-outer-border-style": "solid",
   "data-outer-corner-style": "inherit",
@@ -35,8 +35,8 @@ const appearance = {
   "data-frame-scope": "all",
   "data-mark-scope": "panels",
   "data-shadow-scope": "first",
-  "data-mark-clearance": "sheet",
-  "data-background-style": "guides",
+  "data-mark-clearance": "normal",
+  "data-background-style": "solid",
   "data-background-strength": "quiet",
   "data-background-placement": "both",
   "data-diagram-background-style": "inherit",
@@ -73,12 +73,26 @@ for (const entry of ["index", "login", "setup"]) {
     for (const dead of ["data-header-width", "data-landing-bands"]) assert.ok(!(dead in attributes), dead);
   });
 
+  test(`${entry} loads only the configured fonts and declares theme-color`, () => {
+    assert.doesNotMatch(html, /DM\+Sans/);
+    assert.match(html, /<meta name="theme-color" content="#ffffff">/);
+  });
+
   test(`${entry} applies the saved theme before first paint`, () => {
     const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
     for (const stored of [null, "invalid", "light", "dark", "system", "blocked"]) {
-      const document = { documentElement: { dataset: { theme: "light" } } };
+      let themeColor = "#ffffff";
+      const document = {
+        documentElement: { dataset: { theme: "light" } },
+        querySelector(selector) {
+          return selector === 'meta[name="theme-color"]'
+            ? { setAttribute(_name, value) { themeColor = value; } }
+            : null;
+        },
+      };
       runInNewContext(script, {
         document,
+        matchMedia: () => ({ matches: false }),
         localStorage: { getItem() {
           if (stored === "blocked") throw new Error("Storage unavailable");
           return stored;
@@ -86,6 +100,7 @@ for (const entry of ["index", "login", "setup"]) {
       });
       const expected = stored === "system" ? undefined : stored === "dark" ? "dark" : "light";
       assert.equal(document.documentElement.dataset.theme, expected, stored);
+      assert.equal(themeColor, stored === "dark" ? "#1e1e1e" : "#ffffff", stored);
     }
   });
 }
@@ -117,8 +132,10 @@ test("theme selection agrees with the first-paint default and keeps system suppo
 });
 
 test("login inherits the product background instead of overriding it", () => {
-  const source = readFileSync(new URL("../src/login.tsx", import.meta.url), "utf8");
-  const main = source.match(/<main\b[^>]*>/)[0];
+  const loginSource = readFileSync(new URL("../src/login.tsx", import.meta.url), "utf8");
+  const wizardSource = readFileSync(new URL("../src/components/OnboardingWizard.tsx", import.meta.url), "utf8");
+  const main = wizardSource.match(/<main\b[^>]*>/)[0];
+  assert.doesNotMatch(loginSource, /data-background-/);
   assert.doesNotMatch(main, /data-background-/);
 });
 

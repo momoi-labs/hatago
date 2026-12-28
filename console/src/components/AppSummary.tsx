@@ -260,7 +260,9 @@ export function AppSummary({ app, apps, dnsSuffix, busy, reload, onOpenConfigura
         {native ? (
           <GridPane id="start-command" title={native.worker ? "Worker or static site" : "Start command"} size={12} frame="none" actions={<>
             {app.git_build ? <Button size="sm" variant="ghost" disabled={busy} onClick={onRebuild}>Rebuild</Button> : null}
-            <Button size="sm" variant="ghost" onClick={() => void navigator.clipboard?.writeText(sourceOf(app))}>Copy</Button>
+            <Button size="sm" variant="ghost" onClick={() => void copyText(sourceOf(app)).then((copied) => copied
+              ? notify("success", "Copied start command")
+              : notify("neutral", "Could not copy", { error: "Select the command and copy it by hand.", caused_by: [] }))}>Copy</Button>
             {edit}
           </>}>
             <Card><CardContent>

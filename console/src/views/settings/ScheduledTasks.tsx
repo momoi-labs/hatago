@@ -89,10 +89,17 @@ export function ScheduledTasks({ id }: PaneProps) {
   }
 
   return (
-    <SettingCard id={id} title="Scheduled tasks">
-      <p className="muted t-label">View each Task's result in Events.</p>
+    <SettingCard id={id} title="Scheduled tasks" description="View each Task's result in Events.">
       <TableFrame frame="none">
-          <Table aria-label="Scheduled tasks">
+          <Table aria-label="Scheduled tasks" className="schedule-table">
+            <colgroup>
+              <col className="schedule-col-task" />
+              <col className="schedule-col-on" />
+              <col className="schedule-col-when" />
+              <col className="schedule-col-last" />
+              <col className="schedule-col-next" />
+              <col className="schedule-col-action" />
+            </colgroup>
             <TableHeader>
               <TableRow>
                 <TableHead scope="col">Task</TableHead>

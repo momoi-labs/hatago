@@ -2,6 +2,11 @@
 #[path = "../crates/console-assets/embedded.rs"]
 mod embedded;
 
+use std::io::Read as _;
+use std::path::PathBuf;
+use std::sync::{Arc, OnceLock};
+use std::time::SystemTime;
+
 use axum::{
     Router,
     body::Body,
@@ -9,7 +14,12 @@ use axum::{
     response::Response,
     routing::get,
 };
+use bytes::Bytes;
+use futures_util::stream;
 use self_host_console_assets as assets;
+use sha2::{Digest, Sha256};
+use tokio::io::AsyncReadExt as _;
+use tokio::sync::{Mutex, Semaphore};
 
 /// Serves the login page at `/console`.
 async fn login_page() -> Response<Body> {
@@ -114,17 +124,113 @@ async fn root_redirect() -> Response<Body> {
 
 /// Public instructions for a device that has not configured DNS or CA trust.
 /// Only the proxy's plain HTTP listener mounts this router.
-pub fn http_setup_router(console_hostname: String, ca_path: std::path::PathBuf) -> Router {
+pub fn http_setup_router(
+    console_hostname: String,
+    https_port: u16,
+    ca_path: std::path::PathBuf,
+) -> Router {
     Router::new()
         .route(
             "/setup",
             get(|| async { serve_asset("setup.html", "text/html") }),
         )
         .route("/setup/info", get(http_setup_info))
+        .route("/setup/binary", get(http_setup_binary))
         .route("/console/assets/{*path}", get(http_setup_asset))
         .route("/console/{icon}", get(http_setup_icon))
-        .with_state((console_hostname, ca_path.clone()))
+        .with_state((console_hostname, https_port, ca_path.clone()))
         .nest("/setup", crate::public_ca_router(ca_path))
+}
+
+#[derive(Clone)]
+struct CachedExeDigest {
+    path: PathBuf,
+    len: u64,
+    modified: Option<SystemTime>,
+    sha256: String,
+}
+
+async fn current_exe_sha256() -> Option<String> {
+    static CACHE: OnceLock<Mutex<Option<CachedExeDigest>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(None));
+    let exe = std::env::current_exe().ok()?;
+    let meta = tokio::fs::metadata(&exe).await.ok()?;
+    let len = meta.len();
+    let modified = meta.modified().ok();
+    let mut guard = cache.lock().await;
+    if let Some(entry) = guard.as_ref()
+        && entry.path == exe
+        && entry.len == len
+        && entry.modified == modified
+    {
+        return Some(entry.sha256.clone());
+    }
+    let exe_clone = exe.clone();
+    let sha256 = tokio::task::spawn_blocking(move || -> std::io::Result<String> {
+        let mut file = std::fs::File::open(&exe_clone)?;
+        let mut hasher = Sha256::new();
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            let read = file.read(&mut buf)?;
+            if read == 0 {
+                break;
+            }
+            hasher.update(&buf[..read]);
+        }
+        Ok(hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect())
+    })
+    .await
+    .ok()?
+    .ok()?;
+    *guard = Some(CachedExeDigest {
+        path: exe,
+        len,
+        modified,
+        sha256: sha256.clone(),
+    });
+    Some(sha256)
+}
+
+async fn http_setup_binary() -> Result<Response<Body>, StatusCode> {
+    static SLOTS: OnceLock<Arc<Semaphore>> = OnceLock::new();
+    let permit = SLOTS
+        .get_or_init(|| Arc::new(Semaphore::new(4)))
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+    let exe = std::env::current_exe().map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let file = tokio::fs::File::open(exe)
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let len = file
+        .metadata()
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .len();
+    let body_stream = stream::try_unfold((file, permit), |(mut file, permit)| async move {
+        let mut buf = vec![0u8; 64 * 1024];
+        let read = file.read(&mut buf).await?;
+        if read == 0 {
+            return Ok::<_, std::io::Error>(None);
+        }
+        buf.truncate(read);
+        Ok(Some((Bytes::from(buf), (file, permit))))
+    });
+    Ok(Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .header(header::CONTENT_LENGTH, len)
+        .header(
+            header::CONTENT_DISPOSITION,
+            "attachment; filename=\"self-host\"",
+        )
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(Body::from_stream(body_stream))
+        .unwrap())
 }
 
 async fn http_setup_asset(
@@ -151,20 +257,31 @@ async fn http_setup_icon(axum::extract::Path(icon): axum::extract::Path<String>)
 }
 
 async fn http_setup_info(
-    axum::extract::State((console_hostname, ca_path)): axum::extract::State<(
+    axum::extract::State((console_hostname, https_port, ca_path)): axum::extract::State<(
         String,
+        u16,
         std::path::PathBuf,
     )>,
 ) -> Result<impl axum::response::IntoResponse, StatusCode> {
     let ca = std::fs::read(ca_path).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     let fingerprint = crate::tls::ca_sha256_fingerprint_from_pem(&ca)
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let console_url = if https_port == 443 {
+        format!("https://{console_hostname}")
+    } else {
+        format!("https://{console_hostname}:{https_port}")
+    };
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
         axum::Json(serde_json::json!({
             "dns_suffix": console_hostname.strip_prefix("console.").unwrap_or(&console_hostname),
             "console_hostname": console_hostname,
+            "console_url": console_url,
             "fingerprint": fingerprint,
+            "version": env!("CARGO_PKG_VERSION"),
+            "host_os": std::env::consts::OS,
+            "host_arch": std::env::consts::ARCH,
+            "binary_sha256": current_exe_sha256().await,
         })),
     ))
 }
@@ -186,7 +303,7 @@ mod tests {
             std::process::id(),
             rand::random::<u64>()
         ));
-        let router = super::http_setup_router("console.home.lan".into(), path.clone());
+        let router = super::http_setup_router("console.home.lan".into(), 443, path.clone());
         for invalid_ca in [false, true] {
             if invalid_ca {
                 std::fs::write(&path, "not a certificate").unwrap();
@@ -207,8 +324,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn setup_binary_serves_current_executable() {
+        use http_body_util::BodyExt as _;
+        use sha2::{Digest, Sha256};
+
+        let router = super::http_setup_router("console.home.lan".into(), 443, "missing.pem".into());
+        let response = router
+            .oneshot(
+                Request::builder()
+                    .uri("/setup/binary")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            "application/octet-stream"
+        );
+        let declared_len: usize = response.headers()[header::CONTENT_LENGTH]
+            .to_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(bytes.len(), declared_len);
+        let actual_hex: String = Sha256::digest(&bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let expected_hex = super::current_exe_sha256().await.unwrap();
+        assert_eq!(actual_hex, expected_hex);
+    }
+
+    #[tokio::test]
     async fn setup_listener_serves_the_favicons_only() {
-        let router = super::http_setup_router("console.home.lan".into(), "missing.pem".into());
+        let router = super::http_setup_router("console.home.lan".into(), 443, "missing.pem".into());
         for (path, status, content_type) in [
             (
                 "/console/favicon.svg",
