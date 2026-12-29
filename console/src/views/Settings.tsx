@@ -83,7 +83,7 @@ type ChangedSettingsState = {
   incomplete: boolean;
 };
 
-function useChangedSettings(enabled: boolean): ChangedSettingsState {
+export function useChangedSettings(enabled: boolean): ChangedSettingsState {
   const [consoleWidth] = useConsoleWidth();
   const settings = useQuery({ ...settingsQuery, enabled });
   const apiKeys = useQuery({ ...apiKeysQuery, enabled });
