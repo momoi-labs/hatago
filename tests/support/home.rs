@@ -8,7 +8,7 @@ impl Home {
         let path =
             std::env::temp_dir().join(format!("hatago-home-{:032x}", rand::random::<u128>()));
         std::fs::create_dir(&path).unwrap();
-        Self(path)
+        Self(path.canonicalize().unwrap())
     }
 
     pub fn cli(&self) -> Command {
