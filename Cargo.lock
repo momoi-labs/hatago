@@ -1322,6 +1322,69 @@ dependencies = [
 ]
 
 [[package]]
+name = "hatago"
+version = "0.31.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "aws-lc-rs",
+ "axum",
+ "base64 0.22.1",
+ "bytes",
+ "clap",
+ "dirs",
+ "futures-util",
+ "hatago-console-assets",
+ "hickory-server",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "indexmap 2.14.0",
+ "instant-acme",
+ "libc",
+ "md-5 0.10.6",
+ "mime_guess",
+ "object_store",
+ "pem 3.0.6",
+ "portable-pty",
+ "rand 0.9.5",
+ "rcgen 0.13.2",
+ "regex",
+ "reqwest 0.12.28",
+ "reqwest 0.13.5",
+ "rusqlite",
+ "rustls",
+ "rustls-native-certs",
+ "rustls-pemfile",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2 0.10.9",
+ "socket2",
+ "time",
+ "tokio",
+ "tokio-rustls",
+ "tokio-stream",
+ "tokio-tungstenite",
+ "tower",
+ "tower-http",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+ "webauthn-authenticator-rs",
+ "webauthn-rs",
+ "x509-parser 0.16.0",
+]
+
+[[package]]
+name = "hatago-console-assets"
+version = "0.0.0"
+dependencies = [
+ "inventory",
+ "rust-embed",
+]
+
+[[package]]
 name = "heck"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3206,69 +3269,6 @@ checksum = "6ce2691df843ecc5d231c0b14ece2acc3efb62c0a398c7e1d875f3983ce020e3"
 dependencies = [
  "core-foundation-sys",
  "libc",
-]
-
-[[package]]
-name = "self-host"
-version = "0.31.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "aws-lc-rs",
- "axum",
- "base64 0.22.1",
- "bytes",
- "clap",
- "dirs",
- "futures-util",
- "hickory-server",
- "http-body-util",
- "hyper",
- "hyper-util",
- "indexmap 2.14.0",
- "instant-acme",
- "libc",
- "md-5 0.10.6",
- "mime_guess",
- "object_store",
- "pem 3.0.6",
- "portable-pty",
- "rand 0.9.5",
- "rcgen 0.13.2",
- "regex",
- "reqwest 0.12.28",
- "reqwest 0.13.5",
- "rusqlite",
- "rustls",
- "rustls-native-certs",
- "rustls-pemfile",
- "self-host-console-assets",
- "serde",
- "serde_json",
- "serde_yaml",
- "sha2 0.10.9",
- "socket2",
- "time",
- "tokio",
- "tokio-rustls",
- "tokio-stream",
- "tokio-tungstenite",
- "tower",
- "tower-http",
- "tracing",
- "tracing-subscriber",
- "uuid",
- "webauthn-authenticator-rs",
- "webauthn-rs",
- "x509-parser 0.16.0",
-]
-
-[[package]]
-name = "self-host-console-assets"
-version = "0.0.0"
-dependencies = [
- "inventory",
- "rust-embed",
 ]
 
 [[package]]

@@ -25,20 +25,21 @@ impl Drop for TempDir {
 
 fn first_stdout_line(args: &[&str], extra_env: &[(&str, &str)]) -> String {
     let dir = TempDir::new("serve");
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_self-host"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_hatago"));
     cmd.arg("-D")
         .arg(&dir.0)
         .args(args)
         .env_remove("RUST_LOG")
         .env_remove("SELF_HOST_LOG_FORMAT")
-        .env("SELF_HOST_LISTEN", "127.0.0.1:0")
+        .env_remove("HATAGO_LOG_FORMAT")
+        .env("HATAGO_LISTEN", "127.0.0.1:0")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     for (k, v) in extra_env {
         cmd.env(k, v);
     }
 
-    let mut child = cmd.spawn().expect("spawn self-host serve");
+    let mut child = cmd.spawn().expect("spawn hatago serve");
     let stdout = child.stdout.take().expect("piped stdout");
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -105,8 +106,8 @@ fn cli_subcommand_keeps_stdout_clean_of_tracing_logs() {
     let state_dir = dir.0.join("state");
     let rt = tokio::runtime::Runtime::new().unwrap();
     rt.block_on(async {
-        use self_host::store::StateStore;
-        let store = self_host::file_store::FileStateStore::open(&state_dir).unwrap();
+        use hatago::store::StateStore;
+        let store = hatago::file_store::FileStateStore::open(&state_dir).unwrap();
         store
             .store_state("api_key", "clean-stdout-key")
             .await
@@ -114,14 +115,15 @@ fn cli_subcommand_keeps_stdout_clean_of_tracing_logs() {
     });
 
     let started = Instant::now();
-    let output = Command::new(env!("CARGO_BIN_EXE_self-host"))
+    let output = Command::new(env!("CARGO_BIN_EXE_hatago"))
         .arg("-D")
         .arg(&dir.0)
         .args(["init", "--show-key"])
         .env("RUST_LOG", "debug")
         .env_remove("SELF_HOST_LOG_FORMAT")
+        .env_remove("HATAGO_LOG_FORMAT")
         .output()
-        .expect("run self-host init --show-key");
+        .expect("run hatago init --show-key");
 
     assert!(
         output.status.success(),
@@ -133,4 +135,32 @@ fn cli_subcommand_keeps_stdout_clean_of_tracing_logs() {
         String::from_utf8_lossy(&output.stdout).trim(),
         "clean-stdout-key"
     );
+}
+
+#[test]
+fn explicit_log_format_wins_on_either_side_of_serve() {
+    for args in [
+        ["--log-format=pretty", "serve", "--no-dns"],
+        ["serve", "--no-dns", "--log-format=pretty"],
+    ] {
+        let line = first_stdout_line(
+            &args,
+            &[
+                ("HATAGO_LOG_FORMAT", "json"),
+                ("SELF_HOST_LOG_FORMAT", "invalid"),
+            ],
+        );
+        assert!(line.contains("INFO") || line.contains("WARN"));
+        assert!(serde_json::from_str::<serde_json::Value>(&line).is_err());
+    }
+    let line = first_stdout_line(
+        &["serve", "--no-dns"],
+        &[
+            ("RUST_LOG", "off,self_host=info"),
+            ("HATAGO_LOG_FORMAT", "json"),
+            ("SELF_HOST_LOG_FORMAT", "pretty"),
+        ],
+    );
+    let event: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(event["target"], "hatago");
 }

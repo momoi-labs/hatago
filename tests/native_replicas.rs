@@ -17,18 +17,16 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tower::ServiceExt;
 
-use self_host::apps::ApplicationRecord;
-use self_host::docker::FakeDocker;
-use self_host::metrics::Metrics;
-use self_host::native::lifecycle::{
+use hatago::apps::ApplicationRecord;
+use hatago::docker::FakeDocker;
+use hatago::metrics::Metrics;
+use hatago::native::lifecycle::{
     NativeRuntime, desired_slots, plan_reconcile, slot_working_dir, validate_slot_target,
 };
-use self_host::native::supervision::{
-    ServiceStatus, SlotStatus, slot_environment, slot_service_id,
-};
-use self_host::routes::FakeRoutes;
-use self_host::store::{FakeStateStore, Runtime, StateStore};
-use self_host::tailnet::{Arrival, NodeLookup};
+use hatago::native::supervision::{ServiceStatus, SlotStatus, slot_environment, slot_service_id};
+use hatago::routes::FakeRoutes;
+use hatago::store::{FakeStateStore, Runtime, StateStore};
+use hatago::tailnet::{Arrival, NodeLookup};
 
 const API_KEY: &str = "replicas-test-key";
 
@@ -143,7 +141,7 @@ impl NativeRuntime for FakeNativeRuntime {
                         && existing_slot
                             .env
                             .iter()
-                            .filter(|(k, _)| !self_host::native::supervision::is_slot_variable(k))
+                            .filter(|(k, _)| !hatago::native::supervision::is_slot_variable(k))
                             .cloned()
                             .collect::<Vec<_>>()
                             == env
@@ -371,7 +369,7 @@ async fn setup() -> (Router, Arc<FakeNativeRuntime>, FakeStateStore) {
     let native = Arc::new(FakeNativeRuntime::new(PathBuf::from(
         "/var/lib/self-host/native-data",
     )));
-    let router = self_host::boot_app_with_native_runtime(
+    let router = hatago::boot_app_with_native_runtime(
         store.clone(),
         Arc::new(FakeDocker::new()),
         Arc::new(FakeRoutes::new()),

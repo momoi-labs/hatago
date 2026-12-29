@@ -872,7 +872,7 @@ async fn refresh<S: StateStore>(state: &AppState<S>, id: &str) -> Result<Vec<Bac
     )
     .await?;
     let backups = listed_backups(&listed).ok_or_else(|| {
-        Error::Runtime("pgBackRest listed the repository in a form self-host does not read".into())
+        Error::Runtime("pgBackRest listed the repository in a form hatago does not read".into())
     })?;
     let kept = backups.clone();
     update_repository(&state.store, id, |repository| repository.backups = kept).await?;

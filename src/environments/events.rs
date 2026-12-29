@@ -22,7 +22,8 @@ const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
 /// temporary, and its logs follow it there rather than landing in the
 /// Operator's real Platform State.
 fn dir() -> PathBuf {
-    std::env::var_os("SELF_HOST_ENVIRONMENTS_STATE_DIR")
+    crate::compat::ENVIRONMENTS_STATE_DIR
+        .value_os()
         .map(PathBuf::from)
         .unwrap_or_else(platform_config_dir)
         .join("environments")

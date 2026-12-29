@@ -1,15 +1,15 @@
-use std::env;
 use std::sync::Arc;
 
 use anyhow::Context as _;
-use clap::{Parser, Subcommand};
-use self_host::bootstrap::{self, BootstrapResult, OPERATOR_API_PORT};
-use self_host::config::CliConfig;
-use self_host::docker::{CliDocker, DockerRuntime};
-use self_host::error::ErrorReport;
-use self_host::file_store::{self, FileStateStore};
-use self_host::logging::{LOG_FORMAT_ENV, LogFormat, LogOutput};
-use self_host::store::StateStore;
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
+use hatago::bootstrap::{self, BootstrapResult, OPERATOR_API_PORT};
+use hatago::compat;
+use hatago::config::CliConfig;
+use hatago::docker::{CliDocker, DockerRuntime};
+use hatago::error::ErrorReport;
+use hatago::file_store::{self, FileStateStore};
+use hatago::logging::{LogFormat, LogOutput};
+use hatago::store::StateStore;
 use tracing::info;
 
 mod cli;
@@ -17,21 +17,35 @@ mod cli;
 #[path = "../crates/console-assets/embedded.rs"]
 mod embedded;
 
+fn program_name() -> &'static str {
+    match std::env::args_os()
+        .next()
+        .as_deref()
+        .and_then(|arg| std::path::Path::new(arg).file_name())
+        .and_then(|name| name.to_str())
+    {
+        Some("self-host") => "self-host",
+        _ => "hatago",
+    }
+}
+
 #[derive(Parser)]
-#[command(name = "self-host", version, about = "LAN self-host PaaS platform")]
+#[command(name = program_name(), bin_name = program_name(), version, about = "Host Applications on a LAN or VPS")]
 struct Cli {
-    /// Keep everything the Platform stores here instead of the default
-    /// places, like `postgres -D`. Give it to every command that should act
-    /// on this Platform, or set SELF_HOST_DATA_DIR
-    #[arg(short = 'D', long, global = true, value_name = "DIR")]
-    data_dir: Option<std::path::PathBuf>,
-    /// Output format for Platform logs (`json` or `pretty`), or set SELF_HOST_LOG_FORMAT
     #[arg(
+        help = "Keep all Platform data here (HATAGO_DATA_DIR, falling back to SELF_HOST_DATA_DIR)",
+        short = 'D',
+        long,
+        global = true,
+        value_name = "DIR"
+    )]
+    data_dir: Option<std::path::PathBuf>,
+    #[arg(help = "Platform log format (HATAGO_LOG_FORMAT, falling back to SELF_HOST_LOG_FORMAT)",
         long,
         global = true,
         value_enum,
         default_value_t = LogFormat::Json,
-        env = LOG_FORMAT_ENV
+        env = compat::LOG_FORMAT.selected()
     )]
     log_format: LogFormat,
     #[command(subcommand)]
@@ -42,32 +56,32 @@ struct Cli {
 struct ProxyTrust {
     #[arg(
         long,
-        env = "SELF_HOST_TRUST_CLOUDFLARE",
-        help = "Trust CF-Connecting-IP from Cloudflare networks"
+        env = compat::TRUST_CLOUDFLARE.selected(),
+        help = "Trust CF-Connecting-IP from Cloudflare networks (HATAGO_TRUST_CLOUDFLARE or SELF_HOST_TRUST_CLOUDFLARE)"
     )]
     trust_cloudflare: bool,
     #[arg(
         long,
-        env = "SELF_HOST_TRUSTED_PROXY_CIDRS",
+        env = compat::TRUSTED_PROXY_CIDRS.selected(),
         value_delimiter = ',',
         value_name = "CIDR,...",
-        help = "Trust CF-Connecting-IP from these proxy networks"
+        help = "Trust CF-Connecting-IP from these proxy networks (HATAGO_TRUSTED_PROXY_CIDRS or SELF_HOST_TRUSTED_PROXY_CIDRS)"
     )]
-    trusted_proxy_cidrs: Vec<self_host::proxy::ProxyCidr>,
+    trusted_proxy_cidrs: Vec<hatago::proxy::ProxyCidr>,
 }
 
 impl ProxyTrust {
-    fn ranges(mut self) -> Vec<self_host::proxy::ProxyCidr> {
+    fn ranges(mut self) -> Vec<hatago::proxy::ProxyCidr> {
         if self.trust_cloudflare {
             self.trusted_proxy_cidrs
-                .extend(self_host::proxy::ProxyCidr::cloudflare());
+                .extend(hatago::proxy::ProxyCidr::cloudflare());
         }
         self.trusted_proxy_cidrs
     }
 }
 
 struct ProxyOptions {
-    mode: self_host::ConsoleMode,
+    mode: hatago::ConsoleMode,
     trust: ProxyTrust,
 }
 
@@ -154,12 +168,12 @@ enum Command {
         trust: ProxyTrust,
         /// How often the daemon samples Docker and folds its own counters,
         /// as `10s`, `1m` or `2h` (default: 10s)
-        #[arg(long, value_parser = self_host::metrics::parse_duration, default_value = "10s")]
+        #[arg(long, value_parser = hatago::metrics::parse_duration, default_value = "10s")]
         monitoring_collect_interval: std::time::Duration,
         /// How much monitoring history to keep in memory, as `30s`, `5m` or
         /// `2h` (default: 5m). It is held in the daemon and never written to
         /// disk, so a longer window costs RAM and nothing else.
-        #[arg(long, value_parser = self_host::metrics::parse_duration, default_value = "5m")]
+        #[arg(long, value_parser = hatago::metrics::parse_duration, default_value = "5m")]
         monitoring_max_age: std::time::Duration,
         /// Serve the API and the console without the DNS server. Names under
         /// the DNS Suffix stop resolving, so reach the Platform on loopback
@@ -199,9 +213,11 @@ enum Command {
         /// the default of 10m.
         #[arg(long, value_parser = parse_image_timeout)]
         image_timeout: Option<std::time::Duration>,
-        /// The port the API and the console listen on, on loopback
-        /// (default: 3721). SELF_HOST_LISTEN picks the address too.
-        #[arg(short, long)]
+        #[arg(
+            short,
+            long,
+            help = "API and console port (default 3721). HATAGO_LISTEN or SELF_HOST_LISTEN sets the address."
+        )]
         port: Option<u16>,
     },
     /// Manage the Operator account that logs in to the console with passkeys
@@ -421,7 +437,7 @@ enum EnvCommand {
 fn api_error(what: &str, status: reqwest::StatusCode, body: &str) -> anyhow::Error {
     let mut report = error_report(body);
     if status == reqwest::StatusCode::UNAUTHORIZED {
-        let hint = "Run 'self-host account use-key' with a current key";
+        let hint = "Run 'hatago account use-key' with a current key";
         let error = report.error.trim_end_matches('.');
         report.error = if error.is_empty() {
             hint.to_owned()
@@ -452,63 +468,72 @@ fn chain_from(report: ErrorReport) -> anyhow::Error {
     err.context(report.error)
 }
 
+fn parse_cli() -> Cli {
+    if compat::LOG_FORMAT.value_os().is_some()
+        && let Ok(mut matches) = Cli::command()
+            .mut_arg("log_format", |arg| arg.env(None::<&str>))
+            .try_get_matches()
+        && matches.value_source("log_format") == Some(clap::parser::ValueSource::CommandLine)
+    {
+        return Cli::from_arg_matches_mut(&mut matches).unwrap_or_else(|error| error.exit());
+    }
+    Cli::parse()
+}
+
 #[tokio::main]
 async fn main() {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-    let cli = Cli::parse();
+    let cli = parse_cli();
 
     // uninstall prints its own progress; the runtimes it drives would
     // otherwise interleave their daemon log lines with it. RUST_LOG still
     // wins.
     let level = default_log_level(cli.command.as_ref());
     let output = log_output_for(cli.command.as_ref());
-    self_host::logging::init_logging(cli.log_format, level, output);
-    if let Some(dir) = cli
-        .data_dir
-        .clone()
-        .or_else(|| env::var_os("SELF_HOST_DATA_DIR").map(Into::into))
-        .filter(|dir| !dir.as_os_str().is_empty())
-    {
-        // Without `..` or symlinks, as the installer resolves it: on macOS the
-        // Colima guest has /private/tmp, never /tmp.
-        let resolved = std::path::absolute(&dir).map(|dir| resolve_existing(&dir));
-        match resolved {
-            Ok(dir) => self_host::paths::set_data_dir(dir),
-            Err(error) => {
-                eprintln!("error: data directory {}: {error}", dir.display());
-                std::process::exit(2);
-            }
-        }
+    hatago::logging::init_logging(cli.log_format, level, output);
+    let internal = match &cli.command {
+        #[cfg(target_os = "macos")]
+        Some(Command::NativeControl | Command::NativeUninstall) => true,
+        Some(
+            Command::NativeRun { .. }
+            | Command::NativeFinish { .. }
+            | Command::NativeScan { .. }
+            | Command::NativeWorkerRun { .. }
+            | Command::NativeSourceBuild,
+        ) => true,
+        _ => false,
+    };
+    if !internal && let Err(error) = hatago::paths::initialize(cli.data_dir) {
+        eprintln!("error: {error:#}");
+        std::process::exit(2);
     }
 
     match cli.command {
-        Some(Command::NativeSourceBuild) => native_result(self_host::native::git::build()),
+        Some(Command::NativeSourceBuild) => native_result(hatago::native::git::build()),
         Some(Command::NativeWorkerRun { port, variable }) => {
-            native_result(self_host::native::git::run_worker(port, &variable))
+            native_result(hatago::native::git::run_worker(port, &variable))
         }
         #[cfg(target_os = "macos")]
-        Some(Command::NativeControl) => native_result(self_host::native::macos::control().await),
+        Some(Command::NativeControl) => native_result(hatago::native::macos::control().await),
         #[cfg(target_os = "macos")]
-        Some(Command::NativeUninstall) => {
-            native_result(self_host::native::macos::uninstall().await)
-        }
+        Some(Command::NativeUninstall) => native_result(hatago::native::macos::uninstall().await),
         #[cfg(target_os = "macos")]
         Some(Command::NativeFinish {
             service,
             process_group,
-        }) => native_result(self_host::native::supervision::finish_service(
+        }) => native_result(hatago::native::supervision::finish_service(
             &service,
             process_group,
         )),
         Some(Command::NativeRun { service }) => {
-            native_result(self_host::native::supervision::run_service(&service))
+            native_result(hatago::native::supervision::run_service(&service))
         }
         #[cfg(not(target_os = "macos"))]
         Some(Command::NativeFinish { service }) => {
-            native_result(self_host::native::supervision::finish_service(&service))
+            native_result(hatago::native::supervision::finish_service(&service))
         }
         Some(Command::NativeScan { root }) => {
-            native_result(self_host::native::supervision::boot_scan(&root))
+            native_result(hatago::native::supervision::boot_scan(&root))
         }
         Some(Command::Init {
             dns,
@@ -631,9 +656,9 @@ async fn main() {
             let console_mode = console_mode_from_flags(no_console, tailnet_console);
             // The two flags only mean something together, so they are checked
             // against each other here rather than one value at a time.
-            match self_host::metrics::Window::new(monitoring_collect_interval, monitoring_max_age) {
+            match hatago::metrics::Window::new(monitoring_collect_interval, monitoring_max_age) {
                 Ok(window) => {
-                    let timeouts = self_host::settings::SourceTimeoutFlags {
+                    let timeouts = hatago::settings::SourceTimeoutFlags {
                         build: build_timeout,
                         image: image_timeout,
                     };
@@ -657,11 +682,11 @@ async fn main() {
         }
         None => {
             run_server(
-                self_host::metrics::Window::default(),
+                hatago::metrics::Window::default(),
                 false,
                 ProxyOptions {
-                    mode: self_host::ConsoleMode::Default,
-                    trust: ProxyTrust::parse_from(["self-host"]),
+                    mode: hatago::ConsoleMode::Default,
+                    trust: ProxyTrust::parse_from([program_name()]),
                 },
                 (None, Default::default()),
                 None,
@@ -697,38 +722,38 @@ fn run_public_zone_command(zone: String, email: String) -> anyhow::Result<()> {
     let mut token = String::new();
     std::io::Read::read_to_string(&mut std::io::stdin(), &mut token)
         .context("read the deSEC token from standard input")?;
-    let settings = self_host::certificates::AcmeSettings {
-        directory_url: self_host::certificates::LETS_ENCRYPT_DIRECTORY.into(),
+    let settings = hatago::certificates::AcmeSettings {
+        directory_url: hatago::certificates::LETS_ENCRYPT_DIRECTORY.into(),
         email,
-        dns: Some(Some(self_host::certificates::DnsSettings {
-            provider: self_host::certificates::DnsProvider::Desec,
+        dns: Some(Some(hatago::certificates::DnsSettings {
+            provider: hatago::certificates::DnsProvider::Desec,
             zone,
             token: Some(token),
         })),
     };
-    self_host::certificates::write_acme(&file_store::state_dir().join("certificates"), &settings)?;
+    hatago::certificates::write_acme(&file_store::state_dir().join("certificates"), &settings)?;
     println!("Saved the public DNS zone. The deSEC token is stored at mode 0600.");
     Ok(())
 }
 
 async fn run_change_suffix_command(suffix: &str, dry_run: bool) -> anyhow::Result<()> {
-    let config_dir = self_host::paths::platform_config_dir();
+    let config_dir = hatago::paths::platform_config_dir();
     let state = file_store::state_dir();
     if dry_run {
         let store = FileStateStore::read_only(&state)?;
-        let plan = self_host::suffix::plan(&store, &config_dir, suffix).await?;
+        let plan = hatago::suffix::plan(&store, &config_dir, suffix).await?;
         print_suffix_plan(&plan);
         println!("Dry run: nothing was written.");
         return Ok(());
     }
     let store =
         FileStateStore::open(&state).context("stop the Platform before changing the DNS Suffix")?;
-    let plan = self_host::suffix::plan(&store, &config_dir, suffix).await?;
+    let plan = hatago::suffix::plan(&store, &config_dir, suffix).await?;
     print_suffix_plan(&plan);
-    let backup = self_host::suffix::backup(&config_dir, &plan.old)
+    let backup = hatago::suffix::backup(&config_dir, &plan.old)
         .context("could not copy the state; nothing was changed")?;
     println!("Copied the state to {}", backup.display());
-    self_host::suffix::apply(&store, &config_dir, &plan)
+    hatago::suffix::apply(&store, &config_dir, &plan)
         .await
         .with_context(|| {
             format!(
@@ -739,7 +764,7 @@ async fn run_change_suffix_command(suffix: &str, dry_run: bool) -> anyhow::Resul
     println!("The DNS Suffix is now {}.", plan.new);
     println!("Next:");
     println!(
-        "  1. Run 'self-host setup-dns' so the Host resolves {}.",
+        "  1. Run 'hatago setup-dns' so the Host resolves {}.",
         plan.new
     );
     println!(
@@ -756,7 +781,7 @@ async fn run_change_suffix_command(suffix: &str, dry_run: bool) -> anyhow::Resul
     Ok(())
 }
 
-fn print_suffix_plan(plan: &self_host::suffix::Plan) {
+fn print_suffix_plan(plan: &hatago::suffix::Plan) {
     println!("Change the DNS Suffix from {} to {}:", plan.old, plan.new);
     for change in &plan.changes {
         println!("  {change}");
@@ -777,29 +802,29 @@ async fn run_setup_dns_command() -> anyhow::Result<()> {
         // one place the Host's own resolver has to agree with. The resolver
         // takes one address, so it takes the one the default route leaves
         // through.
-        let config = self_host::dns::Config::load()?;
+        let config = hatago::dns::Config::load()?;
         let suffix = config.dns_suffix;
-        let host_ip = self_host::host_addresses::default_source()?.to_string();
+        let host_ip = hatago::host_addresses::default_source()?.to_string();
         println!("Configuring Host DNS for *.{suffix}...");
-        self_host::host_dns::install(&suffix, &host_ip)?;
+        hatago::host_dns::install(&suffix, &host_ip)?;
 
         // The resolver configuration is saved whether or not the Platform
         // DNS answers today. Verification, which needs the daemon, then
         // reports the state instead of failing the saved setup.
-        let nameserver = self_host::host_dns::host_nameserver(&host_ip)?;
+        let nameserver = hatago::host_dns::host_nameserver(&host_ip)?;
         if tokio::net::TcpStream::connect(nameserver).await.is_ok() {
             println!("Verifying that console.{suffix} resolves through the Platform DNS...");
-            self_host::host_dns::check(&suffix, &host_ip)
+            hatago::host_dns::check(&suffix, &host_ip)
                 .await
-                .map_err(|e| anyhow::anyhow!("DNS settings were saved, but verification failed: {e}. Check that the Platform DNS is running, then retry 'self-host setup-dns'."))?;
+                .map_err(|e| anyhow::anyhow!("DNS settings were saved, but verification failed: {e}. Check that the Platform DNS is running, then retry 'hatago setup-dns'."))?;
             println!("Host DNS configured: *.{suffix} resolves through {host_ip}.");
             println!("The configuration persists across reboots and worktree changes.");
         } else {
             println!(
-                "Warning: nothing is listening for DNS on {nameserver} yet; start 'self-host serve'."
+                "Warning: nothing is listening for DNS on {nameserver} yet; start 'hatago serve'."
             );
             println!("Host DNS configuration is saved and applies once the Platform DNS runs.");
-            println!("Re-run 'self-host setup-dns' to verify.");
+            println!("Re-run 'hatago setup-dns' to verify.");
         }
         Ok(())
     }
@@ -820,11 +845,11 @@ fn check_existing_api_key(existing: &str, requested: Option<&str>) -> anyhow::Re
     Ok(())
 }
 
-const ROOT_RETIRED: &str = "The Platform key was retired after the first passkey login. Log in to the console with your passkey, or run 'self-host account recover' on this Host";
+const ROOT_RETIRED: &str = "The Platform key was retired after the first passkey login. Log in to the console with your passkey, or run 'hatago account recover' on this Host";
 
 async fn read_initial_api_key(state_dir: std::path::PathBuf) -> anyhow::Result<String> {
     let store = FileStateStore::read_only(state_dir)?;
-    if self_host::account::root_retired(&store).await {
+    if hatago::account::root_retired(&store).await {
         anyhow::bail!(ROOT_RETIRED);
     }
     store
@@ -832,19 +857,19 @@ async fn read_initial_api_key(state_dir: std::path::PathBuf) -> anyhow::Result<S
         .await?
         .filter(|key| !key.is_empty())
         .ok_or_else(|| {
-            anyhow::anyhow!("No initial API key found. Run 'self-host init' on this Host first.")
+            anyhow::anyhow!("No initial API key found. Run 'hatago init' on this Host first.")
         })
 }
 
 async fn run_account_recover_command() -> anyhow::Result<()> {
     let state = FileStateStore::read_only(file_store::state_dir())?;
     let secret = state
-        .get_state(self_host::account::RECOVERY_SECRET_STATE)
+        .get_state(hatago::account::RECOVERY_SECRET_STATE)
         .await?
         .filter(|secret| !secret.is_empty())
         .ok_or_else(|| {
             anyhow::anyhow!(
-                "The Platform has not prepared recovery yet. Start it with 'self-host serve' on this Host, then run this again."
+                "The Platform has not prepared recovery yet. Start it with 'hatago serve' on this Host, then run this again."
             )
         })?;
     let listen: std::net::SocketAddr = state
@@ -859,7 +884,7 @@ async fn run_account_recover_command() -> anyhow::Result<()> {
     };
     let response = reqwest::Client::new()
         .post(format!("http://{host}/account/recover"))
-        .header(self_host::account::RECOVERY_HEADER, secret)
+        .header(hatago::account::RECOVERY_HEADER, secret)
         .send()
         .await
         .map_err(|e| anyhow::anyhow!("The Platform does not answer on {host}: {e}"))?;
@@ -868,7 +893,7 @@ async fn run_account_recover_command() -> anyhow::Result<()> {
         let body = response.text().await.unwrap_or_default();
         anyhow::bail!("The Platform refused recovery (HTTP {status}): {body}");
     }
-    let key: self_host::account::SetupKey = response.json().await?;
+    let key: hatago::account::SetupKey = response.json().await?;
     println!("Setup key: {}", key.setup_key);
     println!(
         "It works once, for the next {} minutes, and only registers a passkey.",
@@ -880,7 +905,7 @@ async fn run_account_recover_command() -> anyhow::Result<()> {
 
 async fn run_account_use_key_command() -> anyhow::Result<()> {
     let mut config = CliConfig::load()?.ok_or_else(|| {
-        anyhow::anyhow!("CLI config not found; run 'self-host init' on this Host first")
+        anyhow::anyhow!("CLI config not found; run 'hatago init' on this Host first")
     })?;
     if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
         eprint!("Paste the API key, then press Enter: ");
@@ -931,7 +956,7 @@ async fn run_init_command(
     // daemon is running.
     let existing = FileStateStore::read_only(file_store::state_dir())?;
     if bootstrap::preflight_initialized(&existing, dns_suffix).await? {
-        let retired = self_host::account::root_retired(&existing).await;
+        let retired = hatago::account::root_retired(&existing).await;
         if retired {
             anyhow::ensure!(requested_api_key.is_none(), ROOT_RETIRED);
         } else {
@@ -946,7 +971,7 @@ async fn run_init_command(
         println!("Existing DNS, TLS and routing configuration is consistent.");
         if retired {
             println!(
-                "The Platform key is retired, so the CLI keeps its own key. Change it with 'self-host account use-key'."
+                "The Platform key is retired, so the CLI keeps its own key. Change it with 'hatago account use-key'."
             );
         } else {
             println!("CLI config points to https://console.{dns_suffix}.");
@@ -966,7 +991,7 @@ async fn run_init_command(
         }
 
         #[cfg(target_os = "linux")]
-        println!("Run 'self-host setup-dns' to configure or repair persistent Host DNS.");
+        println!("Run 'hatago setup-dns' to configure or repair persistent Host DNS.");
         return Ok(());
     }
     drop(existing);
@@ -991,7 +1016,7 @@ async fn run_init_command(
                 .ok_or_else(|| anyhow::anyhow!("initialized Platform has no API key"))?;
             check_existing_api_key(&existing_key, requested_api_key)?;
             eprintln!("Platform is already initialized.");
-            eprintln!("Start the daemon with: self-host serve");
+            eprintln!("Start the daemon with: hatago serve");
             return Ok(());
         }
         Err(e) => return Err(e.into()),
@@ -1110,8 +1135,8 @@ async fn download_remote_ca(source: &str, expected_fingerprint: &str) -> anyhow:
         ca.extend_from_slice(&chunk);
     }
 
-    self_host::tls::validate_public_ca(&ca)?;
-    let actual = self_host::tls::ca_sha256_fingerprint_from_pem(&ca)?;
+    hatago::tls::validate_public_ca(&ca)?;
+    let actual = hatago::tls::ca_sha256_fingerprint_from_pem(&ca)?;
     if !fingerprints_match(&normalized, &actual) {
         return Err(anyhow::anyhow!(
             "CA fingerprint mismatch: expected {expected_fingerprint}, received {actual}"
@@ -1213,7 +1238,7 @@ async fn run_trust_ca_command(
             )
         })?;
         let ca = download_remote_ca(source, expected).await?;
-        let fingerprint = self_host::tls::ca_sha256_fingerprint_from_pem(&ca)?;
+        let fingerprint = hatago::tls::ca_sha256_fingerprint_from_pem(&ca)?;
         let temporary = write_temporary_ca(&ca)?;
         install_ca(&temporary.0)?;
         println!("Trusted CA downloaded from {source}");
@@ -1221,15 +1246,15 @@ async fn run_trust_ca_command(
         return Ok(());
     }
 
-    let ca_path = self_host::tls::ca_cert_path();
+    let ca_path = hatago::tls::ca_cert_path();
     if !ca_path.exists() {
         return Err(anyhow::anyhow!(
-            "CA certificate not found; run 'self-host init' or use 'self-host trust-ca --from <host> --fingerprint <sha256>'"
+            "CA certificate not found; run 'hatago init' or use 'hatago trust-ca --from <host> --fingerprint <sha256>'"
         ));
     }
     install_ca(&ca_path)?;
     println!("Trusted CA: {}", ca_path.display());
-    println!("SHA-256: {}", self_host::tls::ca_sha256_fingerprint()?);
+    println!("SHA-256: {}", hatago::tls::ca_sha256_fingerprint()?);
     Ok(())
 }
 
@@ -1267,7 +1292,7 @@ async fn wait_for_deploy(
 fn platform_api_client() -> anyhow::Result<reqwest::Client> {
     use anyhow::Context;
 
-    let ca_path = self_host::tls::ca_cert_path();
+    let ca_path = hatago::tls::ca_cert_path();
     let mut builder = reqwest::Client::builder();
     match std::fs::read(&ca_path) {
         Ok(pem) => {
@@ -1288,7 +1313,7 @@ async fn run_apps_command(command: AppsCommand) -> anyhow::Result<()> {
     let config = CliConfig::load()?.ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::NotFound,
-            "CLI config not found; run 'self-host init' first",
+            "CLI config not found; run 'hatago init' first",
         )
     })?;
 
@@ -1780,7 +1805,7 @@ async fn run_logs_command(app_name: &str, slot: Option<u32>) -> anyhow::Result<(
     let config = CliConfig::load()?.ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::NotFound,
-            "CLI config not found; run 'self-host init' first",
+            "CLI config not found; run 'hatago init' first",
         )
     })?;
 
@@ -1844,7 +1869,7 @@ async fn run_prune_command(force: bool) -> anyhow::Result<()> {
     let config = CliConfig::load()?.ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::NotFound,
-            "CLI config not found; run 'self-host init' first",
+            "CLI config not found; run 'hatago init' first",
         )
     })?;
     let client = platform_api_client()?;
@@ -1937,7 +1962,7 @@ async fn run_prune_command(force: bool) -> anyhow::Result<()> {
 
 async fn run_reset_command(force: bool) -> anyhow::Result<()> {
     if !force {
-        println!("This will remove all self-host containers, volumes, and configuration.");
+        println!("This will remove all hatago containers, volumes, and configuration.");
         println!("All deployed applications will be lost.");
         print!("Continue? [y/N] ");
         std::io::Write::flush(&mut std::io::stdout())?;
@@ -1969,10 +1994,10 @@ async fn run_reset_command(force: bool) -> anyhow::Result<()> {
     // may be another Platform's. It can only be this one's when this one
     // uses the default places, which is all that release knew.
     let legacy = state.join("platform.json").exists()
-        || (!self_host::paths::data_dir_given()
+        || (!hatago::paths::data_dir_given()
             && !state.join(file_store::DB_FILE).exists()
             && CliDocker::new()
-                .container_running(&self_host::apps::system_container_name(
+                .container_running(&hatago::apps::system_container_name(
                     bootstrap::LEGACY_STATE_CONTAINER_ROLE,
                 ))
                 .await
@@ -1988,16 +2013,16 @@ async fn run_reset_command(force: bool) -> anyhow::Result<()> {
         // Only a data directory holds them: by default machines stay in
         // ~/.lima and native data in its own root-owned place, which reset
         // leaves alone. On macOS native data never moves.
-        let (native, machines) = if self_host::paths::data_dir_given() {
+        let (native, machines) = if hatago::paths::data_dir_given() {
             let native = applications
                 .iter()
                 .filter(|app| {
-                    cfg!(not(target_os = "macos")) && app.source == self_host::apps::SOURCE_NATIVE
+                    cfg!(not(target_os = "macos")) && app.source == hatago::apps::SOURCE_NATIVE
                 })
                 .count();
             (
                 native,
-                self_host::collection::MACHINES.list(&opened).await?.len(),
+                hatago::collection::MACHINES.list(&opened).await?.len(),
             )
         } else {
             (0, 0)
@@ -2005,15 +2030,15 @@ async fn run_reset_command(force: bool) -> anyhow::Result<()> {
         if native + machines > 0 {
             anyhow::bail!(
                 "this Platform has {machines} Virtual machine(s) and {native} native Application(s), \
-                 which reset cannot stop. Remove them in the console first, or run 'self-host uninstall'"
+                 which reset cannot stop. Remove them in the console first, or run 'hatago uninstall'"
             );
         }
         store = Some(opened);
     }
-    let ids = self_host::uninstall::application_ids(store.as_ref()).await?;
-    self_host::uninstall::remove_docker_resources(&ids, legacy)?;
+    let ids = hatago::uninstall::application_ids(store.as_ref()).await?;
+    hatago::uninstall::remove_docker_resources(&ids, legacy)?;
 
-    let config_dir = self_host::paths::platform_config_dir();
+    let config_dir = hatago::paths::platform_config_dir();
     if config_dir.exists() {
         println!("Removing configuration directory...");
         std::fs::remove_dir_all(&config_dir)?;
@@ -2022,15 +2047,15 @@ async fn run_reset_command(force: bool) -> anyhow::Result<()> {
         println!("No configuration directory found.");
     }
 
-    println!("\nReset complete. You can run 'self-host init' to start fresh.");
+    println!("\nReset complete. You can run 'hatago init' to start fresh.");
     Ok(())
 }
 
 async fn run_uninstall_command(force: bool) -> anyhow::Result<()> {
-    let inventory = self_host::uninstall::inventory().await?;
+    let inventory = hatago::uninstall::inventory().await?;
     if !force {
         println!("This removes from this Host:");
-        for line in self_host::uninstall::describe(&inventory) {
+        for line in hatago::uninstall::describe(&inventory) {
             println!("  - {line}");
         }
         anyhow::ensure!(
@@ -2047,12 +2072,12 @@ async fn run_uninstall_command(force: bool) -> anyhow::Result<()> {
         }
     }
 
-    let failures = self_host::uninstall::run(&inventory).await;
+    let failures = hatago::uninstall::run(&inventory).await;
     if !failures.is_empty() {
-        let again = if self_host::paths::data_dir_given() {
-            format!("self-host -D '{}' uninstall", inventory.data_dir.display())
+        let again = if hatago::paths::data_dir_given() {
+            format!("hatago -D '{}' uninstall", inventory.data_dir.display())
         } else {
-            "self-host uninstall".to_string()
+            "hatago uninstall".to_string()
         };
         anyhow::bail!(
             "{} step(s) did not finish, so {} stays for a second run. Fix the above, then run '{again}'",
@@ -2075,7 +2100,7 @@ async fn refuse_legacy_state(docker: &CliDocker) -> anyhow::Result<()> {
         return Ok(());
     }
 
-    let legacy = self_host::apps::system_container_name(bootstrap::LEGACY_STATE_CONTAINER_ROLE);
+    let legacy = hatago::apps::system_container_name(bootstrap::LEGACY_STATE_CONTAINER_ROLE);
     if !docker.container_running(&legacy).await.unwrap_or(false) {
         return Ok(());
     }
@@ -2085,8 +2110,8 @@ async fn refuse_legacy_state(docker: &CliDocker) -> anyhow::Result<()> {
          Platform no longer reads.\n\
          Export it first, then start over:\n  \
          docker exec {legacy} pg_dump -U selfhost selfhost > self-host-state.sql\n  \
-         self-host reset\n  \
-         self-host init\n\
+         hatago reset\n  \
+         hatago init\n\
          See docs/operating.md for what the dump contains and how to re-create \
          Applications from it."
     ))
@@ -2124,47 +2149,52 @@ fn save_cli_config(result: &BootstrapResult) -> anyhow::Result<()> {
 /// gives up: each dependency is waited for, out loud, for as long as it
 /// takes. Exiting would only make launchd start us again with less context.
 fn parse_audit_events_max_age(text: &str) -> Result<std::time::Duration, String> {
-    let value = self_host::metrics::parse_duration(text)?;
-    if value < self_host::settings::MIN_AUDIT_EVENTS_MAX_AGE {
+    let value = hatago::metrics::parse_duration(text)?;
+    if value < hatago::settings::MIN_AUDIT_EVENTS_MAX_AGE {
         return Err("audit_events_max_age must be at least 1d".into());
     }
     Ok(value)
 }
 
 fn parse_build_timeout(text: &str) -> Result<std::time::Duration, String> {
-    self_host::settings::validate_timeout("build_timeout", text)
+    hatago::settings::validate_timeout("build_timeout", text)
 }
 
 fn parse_image_timeout(text: &str) -> Result<std::time::Duration, String> {
-    self_host::settings::validate_timeout("image_timeout", text)
+    hatago::settings::validate_timeout("image_timeout", text)
 }
 
-fn console_mode_from_flags(no_console: bool, tailnet_console: bool) -> self_host::ConsoleMode {
+fn console_mode_from_flags(no_console: bool, tailnet_console: bool) -> hatago::ConsoleMode {
     match (no_console, tailnet_console) {
-        (true, false) => self_host::ConsoleMode::Disabled,
-        (false, true) => self_host::ConsoleMode::TailnetOnly,
-        (false, false) => self_host::ConsoleMode::Default,
+        (true, false) => hatago::ConsoleMode::Disabled,
+        (false, true) => hatago::ConsoleMode::TailnetOnly,
+        (false, false) => hatago::ConsoleMode::Default,
         (true, true) => unreachable!("--no-console and --tailnet-console conflict in clap"),
     }
 }
 
 async fn run_server(
-    window: self_host::metrics::Window,
+    window: hatago::metrics::Window,
     no_dns: bool,
     proxy: ProxyOptions,
     flags: (
         Option<std::time::Duration>,
-        self_host::settings::SourceTimeoutFlags,
+        hatago::settings::SourceTimeoutFlags,
     ),
     port: Option<u16>,
 ) {
-    match self_host::fd_limit::raise() {
+    let server_config = resolve_server_config(port).unwrap_or_else(|error| {
+        eprintln!("error: {error}");
+        std::process::exit(2);
+    });
+
+    match hatago::fd_limit::raise() {
         Ok(limit) => tracing::info!(limit, "open file limit"),
         Err(error) => tracing::warn!("could not raise the open file limit: {error}"),
     }
     // One set of metrics for the whole daemon: DNS, the proxy, the collector
     // and the API all count and read from the same place (ADR-0020).
-    let metrics = self_host::metrics::Metrics::with_window(window);
+    let metrics = hatago::metrics::Metrics::with_window(window);
     let result = async {
         if no_dns {
             // Port 53 belongs to something else on this Host. The rest of the
@@ -2174,22 +2204,22 @@ async fn run_server(
             );
             run_api_server(
                 metrics.clone(),
-                Arc::new(self_host::dns_records::UnservedZone),
+                Arc::new(hatago::dns_records::UnservedZone),
                 proxy,
                 flags,
-                port,
+                server_config,
             )
             .await;
             return Ok::<(), anyhow::Error>(());
         }
-        let config = self_host::dns::Config::load()?;
-        let (mut dns, zone) = self_host::dns::start(&config, &metrics).await?;
+        let config = hatago::dns::Config::load()?;
+        let (mut dns, zone) = hatago::dns::start(&config, &metrics).await?;
         tokio::select! {
             result = dns.block_until_done() => {
                 result?;
                 anyhow::bail!("DNS server stopped unexpectedly");
             }
-            () = run_api_server(metrics.clone(), Arc::new(zone), proxy, flags, port) => Ok::<(), anyhow::Error>(()),
+            () = run_api_server(metrics.clone(), Arc::new(zone), proxy, flags, server_config) => Ok::<(), anyhow::Error>(()),
         }
     }
     .await;
@@ -2203,11 +2233,11 @@ struct PreloadedTailnet {
     name: String,
     chain: String,
     key: String,
-    origin: self_host::account::Canonical,
+    origin: hatago::account::Canonical,
 }
 
 async fn prepare_tailnet_console() -> anyhow::Result<PreloadedTailnet> {
-    let Some(name) = self_host::tailnet::status()
+    let Some(name) = hatago::tailnet::status()
         .await
         .and_then(|status| status.name)
     else {
@@ -2215,24 +2245,24 @@ async fn prepare_tailnet_console() -> anyhow::Result<PreloadedTailnet> {
             "--tailnet-console requires Tailscale with MagicDNS and HTTPS certificates enabled. Enable HTTPS in your Tailscale admin console and run 'sudo tailscale set --operator=$USER'"
         );
     };
-    let https_port = env_port("SELF_HOST_PROXY_HTTPS_PORT", 443);
-    let origin = self_host::account::canonical_for_host(&name, https_port)
+    let https_port = env_port(compat::PROXY_HTTPS_PORT, 443);
+    let origin = hatago::account::canonical_for_host(&name, https_port)
         .ok_or_else(|| anyhow::anyhow!("tailnet name '{name}' is not a valid HTTPS host"))?;
     let (chain, key) =
-        self_host::tailnet::issue_certificate(&name, &file_store::state_dir().join("tailnet"))
+        hatago::tailnet::issue_certificate(&name, &file_store::state_dir().join("tailnet"))
             .await
             .with_context(|| {
                 format!(
                     "obtain a Tailscale HTTPS certificate for {name} (run 'sudo tailscale set --operator=$USER' if permission was denied)"
                 )
             })?;
-    if let Ok(existing) = std::env::var(self_host::account::CONSOLE_ORIGIN_ENV)
+    if let Some(existing) = compat::CONSOLE_ORIGIN.value_str()?
         && !existing.is_empty()
         && existing != origin.origin_text()
     {
         tracing::warn!(
             "ignoring {}={existing} because --tailnet-console pins the console to {}",
-            self_host::account::CONSOLE_ORIGIN_ENV,
+            compat::CONSOLE_ORIGIN.selected(),
             origin.origin_text()
         );
     }
@@ -2245,18 +2275,16 @@ async fn prepare_tailnet_console() -> anyhow::Result<PreloadedTailnet> {
 }
 
 async fn run_api_server(
-    metrics: self_host::metrics::Metrics,
-    zone: Arc<dyn self_host::dns_records::Zone>,
+    metrics: hatago::metrics::Metrics,
+    zone: Arc<dyn hatago::dns_records::Zone>,
     proxy: ProxyOptions,
     flags: (
         Option<std::time::Duration>,
-        self_host::settings::SourceTimeoutFlags,
+        hatago::settings::SourceTimeoutFlags,
     ),
-    port: Option<u16>,
+    (api_key, listen_addr): (String, String),
 ) {
     let console_mode = proxy.mode;
-    let (api_key, listen_addr) = resolve_server_config(port).await;
-
     // The state comes first, and from files. The console, the configuration
     // and the Operator's credentials no longer wait on a container runtime.
     let store = match FileStateStore::open(file_store::state_dir()) {
@@ -2273,16 +2301,14 @@ async fn run_api_server(
     }
 
     // If we have state but no stored API key, use env var
-    self_host::account::seed_root_key(&store, &api_key).await;
+    hatago::account::seed_root_key(&store, &api_key).await;
     // Reading the CLI config tightens one an older release left 0644.
     let _ = CliConfig::load();
 
-    // Native Applications must not take the port this daemon serves on,
-    // which `--port` or SELF_HOST_LISTEN may have moved off the default.
     if let Err(e) = store.store_state("api_listen_addr", &listen_addr).await {
         tracing::warn!("could not record the API listen address: {e}");
     }
-    self_host::account::ensure_recovery_secret(&store).await;
+    hatago::account::ensure_recovery_secret(&store).await;
 
     // Nothing here talks to Docker yet, and nothing needs to: DNS, the
     // console and the API are served whether or not it ever answers.
@@ -2290,44 +2316,44 @@ async fn run_api_server(
 
     // Where every Application answers, as the proxy in this process reads it
     // (ADR-0019).
-    let table = self_host::proxy::RouteTable::new();
-    table.set_rewrite_host_default(self_host::settings::rewrite_host(&store).await);
-    let routes: Arc<dyn self_host::routes::RouteStore> =
-        Arc::new(self_host::routes::ProxyRoutes::new(table.clone()));
+    let table = hatago::proxy::RouteTable::new();
+    table.set_rewrite_host_default(hatago::settings::rewrite_host(&store).await);
+    let routes: Arc<dyn hatago::routes::RouteStore> =
+        Arc::new(hatago::routes::ProxyRoutes::new(table.clone()));
 
     // A record left `pending` by a restart is nobody's deploy any more; settle
     // it against what Docker is actually running before serving.
-    if let Err(e) = self_host::apps::reconcile(&store, docker.as_ref(), routes.as_ref()).await {
+    if let Err(e) = hatago::apps::reconcile(&store, docker.as_ref(), routes.as_ref()).await {
         tracing::warn!("failed to reconcile Applications: {e}");
     }
 
     // The Zone is memory; the Operator's Records are state. Every one of
     // them answers again before the API can change them (ADR-0025).
-    match self_host::dns_records::rebuild(&store, zone.as_ref()).await {
+    match hatago::dns_records::rebuild(&store, zone.as_ref()).await {
         Ok(count) => info!(count, "DNS Records published"),
         Err(e) => tracing::error!("failed to publish the DNS Records: {e}"),
     }
 
     // One runner for the whole daemon: the API drives machines through it and
     // the collector measures them through the same handle.
-    let vm_runtime: Arc<dyn self_host::environments::VmRuntime> =
-        Arc::new(self_host::vms::LimaRuntime::default());
+    let vm_runtime: Arc<dyn hatago::environments::VmRuntime> =
+        Arc::new(hatago::vms::LimaRuntime::default());
 
     // Samples Applications and Virtual machines, and folds the proxy and DNS
     // counters, one tick at a time (ADR-0020).
-    self_host::metrics::spawn_collector(
+    hatago::metrics::spawn_collector(
         store.clone(),
         docker.clone(),
         vm_runtime.clone(),
-        Arc::new(self_host::native::lifecycle::HostRuntime::default()),
+        Arc::new(hatago::native::lifecycle::HostRuntime::default()),
         metrics.clone(),
     );
 
     let dns_suffix = store.get_state("dns_suffix").await.ok().flatten();
-    let preloaded_tailnet = if console_mode == self_host::ConsoleMode::TailnetOnly {
+    let preloaded_tailnet = if console_mode == hatago::ConsoleMode::TailnetOnly {
         if dns_suffix.is_none() {
             tracing::error!(
-                "Platform stopped: --tailnet-console requires an initialized Platform; run 'self-host init' first"
+                "Platform stopped: --tailnet-console requires an initialized Platform; run 'hatago init' first"
             );
             std::process::exit(1);
         }
@@ -2343,15 +2369,15 @@ async fn run_api_server(
     };
 
     match console_mode {
-        self_host::ConsoleMode::Default => {
+        hatago::ConsoleMode::Default => {
             if let Some(ref dns_suffix) = dns_suffix {
                 info!("console: https://console.{dns_suffix}");
             }
         }
-        self_host::ConsoleMode::Disabled => {
+        hatago::ConsoleMode::Disabled => {
             info!("console: disabled (--no-console)");
         }
-        self_host::ConsoleMode::TailnetOnly => {
+        hatago::ConsoleMode::TailnetOnly => {
             if let Some(ref tailnet) = preloaded_tailnet {
                 info!("console: {} (tailnet only)", tailnet.origin.console_url());
             }
@@ -2361,17 +2387,17 @@ async fn run_api_server(
     #[cfg(target_os = "linux")]
     if let Some(ref dns_suffix) = dns_suffix
         && let Ok(Some(host_ip)) = store.get_state("host_ip").await
-        && let Err(error) = self_host::host_dns::check(dns_suffix, &host_ip).await
+        && let Err(error) = hatago::host_dns::check(dns_suffix, &host_ip).await
     {
-        tracing::warn!("Host DNS is not ready: {error}. Run 'self-host setup-dns'.");
+        tracing::warn!("Host DNS is not ready: {error}. Run 'hatago setup-dns'.");
     }
 
-    let console_config = self_host::ConsoleConfig {
+    let console_config = hatago::ConsoleConfig {
         mode: console_mode,
         origin: preloaded_tailnet.as_ref().map(|t| t.origin.clone()),
     };
 
-    let app = self_host::boot_app_with_vm_runtime(
+    let app = hatago::boot_app_with_vm_runtime(
         store.clone(),
         docker.clone(),
         routes,
@@ -2391,7 +2417,7 @@ async fn run_api_server(
     remove_legacy_system_network(docker.as_ref()).await;
 
     if let Some(dns_suffix) = dns_suffix {
-        if let Err(error) = self_host::tls::validate_certificates_for_serve(&dns_suffix)
+        if let Err(error) = hatago::tls::validate_certificates_for_serve(&dns_suffix)
             .context("check the LAN certificates")
         {
             tracing::error!("Platform stopped: {error:#}");
@@ -2444,32 +2470,33 @@ async fn serve_proxy(
     proxy: ProxyOptions,
     preloaded_tailnet: Option<PreloadedTailnet>,
     admin_router: axum::Router,
-    table: self_host::proxy::RouteTable,
-    metrics: self_host::metrics::Metrics,
+    table: hatago::proxy::RouteTable,
+    metrics: hatago::metrics::Metrics,
     store: FileStateStore,
 ) -> anyhow::Result<()> {
-    let certificates = self_host::certificates::CertificateManager::open(
+    let certificates = hatago::certificates::CertificateManager::open(
         &file_store::state_dir().join("certificates"),
-        &self_host::tls::cert_path(),
-        &self_host::tls::key_path(),
+        &hatago::tls::cert_path(),
+        &hatago::tls::key_path(),
     )
     .context("load persisted certificates")?;
     certificates.set_suffix(&dns_suffix);
-    let config = self_host::proxy::ProxyConfig {
-        cert_path: self_host::tls::cert_path(),
-        key_path: self_host::tls::key_path(),
-        bind_ip: env::var("SELF_HOST_PROXY_BIND_IP")
-            .unwrap_or_else(|_| "0.0.0.0".into())
+    let config = hatago::proxy::ProxyConfig {
+        cert_path: hatago::tls::cert_path(),
+        key_path: hatago::tls::key_path(),
+        bind_ip: compat::PROXY_BIND_IP
+            .value_str()?
+            .unwrap_or_else(|| "0.0.0.0".into())
             .parse()
-            .context("invalid SELF_HOST_PROXY_BIND_IP")?,
-        https_port: env_port("SELF_HOST_PROXY_HTTPS_PORT", 443),
-        http_port: env_port("SELF_HOST_PROXY_HTTP_PORT", 80),
-        console_hostname: matches!(proxy.mode, self_host::ConsoleMode::Default)
+            .context("invalid HATAGO_PROXY_BIND_IP")?,
+        https_port: env_port(compat::PROXY_HTTPS_PORT, 443),
+        http_port: env_port(compat::PROXY_HTTP_PORT, 80),
+        console_hostname: matches!(proxy.mode, hatago::ConsoleMode::Default)
             .then(|| format!("console.{dns_suffix}")),
     };
     let ports = format!("{} and {}", config.https_port, config.http_port);
 
-    let mut bound = self_host::proxy::bind(config, admin_router, table, metrics)
+    let mut bound = hatago::proxy::bind(config, admin_router, table, metrics)
         .await
         .with_context(|| format!("cannot serve Consumer traffic on {ports}. {}", bind_hint()))?
         .with_trusted_proxies(proxy.trust.ranges())
@@ -2489,7 +2516,7 @@ async fn serve_proxy(
         Some(name) => {
             bound = bound.with_tailnet(
                 name.clone(),
-                std::sync::Arc::new(self_host::tailnet::WhoIs::default()),
+                std::sync::Arc::new(hatago::tailnet::WhoIs::default()),
             );
             let certificates = certificates.clone();
             Some(tokio::spawn(async move {
@@ -2516,7 +2543,7 @@ async fn serve_proxy(
         loop {
             interval.tick().await;
             let hostnames = match store.list_applications().await {
-                Ok(apps) => self_host::certificates::public_hostnames(&apps, &dns_suffix),
+                Ok(apps) => hatago::certificates::public_hostnames(&apps, &dns_suffix),
                 Err(error) => {
                     tracing::warn!(
                         "could not read the Applications for their certificates: {error}"
@@ -2540,9 +2567,9 @@ async fn serve_proxy(
 }
 
 async fn serve_tailnet_name(
-    certificates: &self_host::certificates::CertificateManager,
+    certificates: &hatago::certificates::CertificateManager,
 ) -> Option<String> {
-    let Some(name) = self_host::tailnet::status()
+    let Some(name) = hatago::tailnet::status()
         .await
         .and_then(|status| status.name)
     else {
@@ -2564,12 +2591,11 @@ async fn serve_tailnet_name(
 }
 
 async fn install_tailnet_certificate(
-    certificates: &self_host::certificates::CertificateManager,
+    certificates: &hatago::certificates::CertificateManager,
     name: &str,
 ) -> anyhow::Result<()> {
     let (chain, key) =
-        self_host::tailnet::issue_certificate(name, &file_store::state_dir().join("tailnet"))
-            .await?;
+        hatago::tailnet::issue_certificate(name, &file_store::state_dir().join("tailnet")).await?;
     certificates.install_tailnet(name, &chain, &key)
 }
 
@@ -2584,9 +2610,10 @@ fn bind_hint() -> &'static str {
      ('sudo setcap cap_net_bind_service=+ep' on the binary) if it is missing"
 }
 
-fn env_port(name: &str, default: u16) -> u16 {
-    env::var(name)
+fn env_port(name: compat::Names, default: u16) -> u16 {
+    name.value_str()
         .ok()
+        .flatten()
         .and_then(|value| value.parse().ok())
         .unwrap_or(default)
 }
@@ -2599,7 +2626,7 @@ fn env_port(name: &str, default: u16) -> u16 {
 /// has no such container running either, so there is nothing to release and
 /// nothing to wait for.
 async fn release_ports_from_legacy_proxy(docker: &dyn DockerRuntime) {
-    let name = self_host::apps::system_container_name(bootstrap::LEGACY_PROXY_CONTAINER_ROLE);
+    let name = hatago::apps::system_container_name(bootstrap::LEGACY_PROXY_CONTAINER_ROLE);
     if !docker.container_running(&name).await.unwrap_or(false) {
         return;
     }
@@ -2624,7 +2651,7 @@ async fn release_ports_from_legacy_proxy(docker: &dyn DockerRuntime) {
 /// longer runs. None of it is Application data, and none of it is state — all
 /// of it was generated from the records the Platform still has.
 fn discard_generated_proxy_files() {
-    let config = self_host::paths::platform_config_dir();
+    let config = hatago::paths::platform_config_dir();
     let _ = std::fs::remove_file(config.join("docker-compose.yml"));
     let _ = std::fs::remove_file(config.join("traefik.yml"));
     let _ = std::fs::remove_dir_all(config.join("traefik-dynamic"));
@@ -2650,34 +2677,13 @@ async fn remove_legacy_system_network(docker: &dyn DockerRuntime) {
     }
 }
 
-async fn resolve_server_config(port: Option<u16>) -> (String, String) {
-    let api_key = env::var("SELF_HOST_API_KEY").unwrap_or_default();
-    let listen_addr =
-        env::var("SELF_HOST_LISTEN").unwrap_or_else(|_| format!("127.0.0.1:{OPERATOR_API_PORT}"));
+fn resolve_server_config(port: Option<u16>) -> anyhow::Result<(String, String)> {
+    let api_key = compat::API_KEY.value_str()?.unwrap_or_default();
+    let listen_addr = compat::LISTEN
+        .value_str()?
+        .unwrap_or_else(|| format!("127.0.0.1:{OPERATOR_API_PORT}"));
 
-    (api_key, with_port(&listen_addr, port))
-}
-
-/// `dir` with its longest existing ancestor resolved, symlinks and all, and
-/// the components that do not exist yet appended as given.
-fn resolve_existing(dir: &std::path::Path) -> std::path::PathBuf {
-    let mut missing = Vec::new();
-    let mut existing = dir;
-    loop {
-        if let Ok(resolved) = std::fs::canonicalize(existing) {
-            return missing
-                .iter()
-                .rev()
-                .fold(resolved, |path, part| path.join(part));
-        }
-        match (existing.parent(), existing.file_name()) {
-            (Some(parent), Some(name)) => {
-                missing.push(name.to_owned());
-                existing = parent;
-            }
-            _ => return dir.to_path_buf(),
-        }
-    }
+    Ok((api_key, with_port(&listen_addr, port)))
 }
 
 /// `--port` replaces the port of the listen address and keeps its host.
@@ -2702,7 +2708,7 @@ mod tests {
         );
         assert_eq!(
             format!("{error:#}"),
-            "List failed (401 Unauthorized): invalid api key. Run 'self-host account use-key' with a current key"
+            "List failed (401 Unauthorized): invalid api key. Run 'hatago account use-key' with a current key"
         );
         let ended = api_error(
             "List failed",
@@ -2711,25 +2717,25 @@ mod tests {
         );
         assert_eq!(
             format!("{ended:#}"),
-            "List failed (401 Unauthorized): invalid api key. Run 'self-host account use-key' with a current key"
+            "List failed (401 Unauthorized): invalid api key. Run 'hatago account use-key' with a current key"
         );
         let empty = api_error("List failed", reqwest::StatusCode::UNAUTHORIZED, "");
         assert_eq!(
             format!("{empty:#}"),
-            "List failed (401 Unauthorized): Run 'self-host account use-key' with a current key"
+            "List failed (401 Unauthorized): Run 'hatago account use-key' with a current key"
         );
     }
 
     #[test]
     fn version_flag_prints_the_package_version() {
-        let error = match Cli::try_parse_from(["self-host", "--version"]) {
+        let error = match Cli::try_parse_from(["hatago", "--version"]) {
             Err(error) => error,
             Ok(_) => panic!("expected --version to stop argument parsing"),
         };
         assert_eq!(error.kind(), clap::error::ErrorKind::DisplayVersion);
         assert_eq!(
             error.to_string(),
-            format!("self-host {}\n", env!("CARGO_PKG_VERSION"))
+            format!("hatago {}\n", env!("CARGO_PKG_VERSION"))
         );
     }
 
@@ -2803,7 +2809,7 @@ mod tests {
             rand::random::<u64>()
         ));
         let error = read_initial_api_key(path.clone()).await.unwrap_err();
-        assert!(error.to_string().contains("Run 'self-host init'"));
+        assert!(error.to_string().contains("Run 'hatago init'"));
         assert!(!path.exists());
     }
 
@@ -2852,7 +2858,7 @@ mod tests {
         assert!(trust.trust_cloudflare);
         assert_eq!(
             trust.ranges().len(),
-            2 + self_host::proxy::ProxyCidr::cloudflare().count()
+            2 + hatago::proxy::ProxyCidr::cloudflare().count()
         );
         assert!(
             Cli::try_parse_from([
@@ -2877,7 +2883,7 @@ mod tests {
         };
         assert_eq!(
             console_mode_from_flags(no_console, tailnet_console),
-            self_host::ConsoleMode::Default
+            hatago::ConsoleMode::Default
         );
 
         let Some(Command::Serve {
@@ -2892,7 +2898,7 @@ mod tests {
         };
         assert_eq!(
             console_mode_from_flags(no_console, tailnet_console),
-            self_host::ConsoleMode::Disabled
+            hatago::ConsoleMode::Disabled
         );
 
         let Some(Command::Serve {
@@ -2907,7 +2913,7 @@ mod tests {
         };
         assert_eq!(
             console_mode_from_flags(no_console, tailnet_console),
-            self_host::ConsoleMode::TailnetOnly
+            hatago::ConsoleMode::TailnetOnly
         );
 
         assert!(
@@ -2948,25 +2954,8 @@ mod tests {
 
     #[tokio::test]
     async fn the_operator_api_listens_on_loopback_by_default() {
-        assert!(env::var("SELF_HOST_LISTEN").is_err());
-        assert_eq!(resolve_server_config(None).await.1, "127.0.0.1:3721");
-    }
-
-    /// On macOS /tmp is /private/tmp, and only the latter is mounted into
-    /// the Colima guest, even for a data directory that does not exist yet.
-    #[test]
-    fn a_data_directory_resolves_symlinks_above_missing_parts() {
-        let base = std::env::temp_dir().join(format!("sh-resolve-{}", std::process::id()));
-        std::fs::create_dir_all(base.join("real")).unwrap();
-        let link = base.join("link");
-        let _ = std::fs::remove_file(&link);
-        std::os::unix::fs::symlink(base.join("real"), &link).unwrap();
-
-        let resolved = resolve_existing(&link.join("new").join("platform"));
-
-        let real = std::fs::canonicalize(base.join("real")).unwrap();
-        assert_eq!(resolved, real.join("new").join("platform"));
-        std::fs::remove_dir_all(&base).unwrap();
+        assert!(compat::LISTEN.value_os().is_none());
+        assert_eq!(resolve_server_config(None).unwrap().1, "127.0.0.1:3721");
     }
 
     #[test]
@@ -3107,7 +3096,10 @@ mod tests {
             .get_arguments()
             .find(|a| a.get_id() == "log_format")
             .expect("log_format argument");
-        assert_eq!(arg.get_env(), Some(std::ffi::OsStr::new(LOG_FORMAT_ENV)));
+        assert_eq!(
+            arg.get_env(),
+            Some(std::ffi::OsStr::new(compat::LOG_FORMAT.selected()))
+        );
     }
 
     #[test]

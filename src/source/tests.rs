@@ -792,6 +792,8 @@ async fn git_metadata_resolves_head_branches_tags_shas_and_ambiguities() {
         raw_sha.get("SELF_HOST_GIT_COMMIT").map(String::as_str),
         Some(c5.as_str())
     );
+    assert!(!raw_sha.contains_key("HATAGO_GIT_BRANCH"));
+    assert!(!raw_sha.contains_key("HATAGO_GIT_TAG"));
     assert!(!raw_sha.contains_key("SELF_HOST_GIT_BRANCH"));
     assert!(!raw_sha.contains_key("SELF_HOST_GIT_TAG"));
 
@@ -905,7 +907,10 @@ async fn git_metadata_build_arg_precedence_and_limit_in_dockerfile_and_compose()
     .await
     .unwrap();
     let args = docker.source_build_args.lock().unwrap().pop().unwrap();
-    assert_eq!(args.len(), 131);
+    assert_eq!(args.len(), 134);
+    for names in crate::compat::GIT_METADATA {
+        assert_eq!(args.get(names.0), args.get(names.1));
+    }
     assert_eq!(
         args.get("SELF_HOST_GIT_COMMIT").map(String::as_str),
         Some(commit.as_str())
@@ -1023,7 +1028,10 @@ async fn git_metadata_build_arg_precedence_and_limit_in_dockerfile_and_compose()
     .await
     .unwrap();
     let args = docker.source_build_args.lock().unwrap().pop().unwrap();
-    assert_eq!(args.len(), 131);
+    assert_eq!(args.len(), 134);
+    for names in crate::compat::GIT_METADATA {
+        assert_eq!(args.get(names.0), args.get(names.1));
+    }
     assert_eq!(
         args.get("SELF_HOST_GIT_COMMIT").map(String::as_str),
         Some(commit.as_str())
@@ -1131,4 +1139,29 @@ async fn the_application_build_timeout_wins_and_images_keep_the_platform_limit()
         ]
     );
     server.abort();
+}
+
+#[test]
+fn metadata_aliases_preserve_old_overrides_and_refuse_new_ones() {
+    let mut saved = source("https://example.invalid/repo".into());
+    saved
+        .build_args
+        .insert("SELF_HOST_GIT_COMMIT".into(), "saved".into());
+    let metadata = GitMetadata {
+        commit: "actual".into(),
+        branch: None,
+        tag: None,
+    };
+    let mut args = saved.build_args.clone();
+    metadata.add_build_args(&mut args);
+    assert_eq!(args.len(), 2);
+    assert_eq!(args["HATAGO_GIT_COMMIT"], "saved");
+    assert_eq!(args["SELF_HOST_GIT_COMMIT"], "saved");
+    validate_new_args(&saved, Some(&saved)).unwrap();
+    for name in ["HATAGO_GIT_COMMIT", "SELF_HOST_GIT_COMMIT"] {
+        let mut changed = saved.clone();
+        changed.build_args.insert(name.into(), "override".into());
+        assert!(validate_new_args(&changed, None).is_err());
+        assert!(validate_new_args(&changed, Some(&saved)).is_err());
+    }
 }

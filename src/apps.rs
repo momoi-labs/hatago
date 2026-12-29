@@ -101,7 +101,7 @@ impl std::fmt::Display for DeployError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             DeployError::NotInitialized => {
-                write!(f, "platform is not initialized; run 'self-host init' first")
+                write!(f, "platform is not initialized; run 'hatago init' first")
             }
             DeployError::AlreadyExists(name) => {
                 write!(f, "Application '{name}' already exists")
@@ -698,11 +698,19 @@ async fn proxy_ip(
     network: AppNetwork<'_>,
     env: &mut Vec<(String, String)>,
 ) -> Result<String, DockerError> {
-    if let Some((_, value)) = env.iter().find(|(key, _)| key == compose_app::PROXY_IP) {
-        return Ok(value.clone());
+    let keys = crate::compat::PROXY_IP.keys();
+    let ip = match keys
+        .into_iter()
+        .find_map(|key| env.iter().find(|(name, _)| name == key))
+    {
+        Some((_, value)) => value.clone(),
+        None => docker.network_gateway(network).await?.to_string(),
+    };
+    for key in keys {
+        if !env.iter().any(|(name, _)| name == key) {
+            env.push((key.into(), ip.clone()));
+        }
     }
-    let ip = docker.network_gateway(network).await?.to_string();
-    env.push((compose_app::PROXY_IP.into(), ip.clone()));
     Ok(ip)
 }
 
@@ -2225,7 +2233,7 @@ pub async fn prepare_deploy_from_path(
         .unwrap_or_default();
     let mut record = pending_record(store, name, image_tag, SOURCE_PATH, None, &options).await?;
     if record.image.is_empty() {
-        record.image = format!("self-host-{}:latest", record.id);
+        record.image = format!("hatago-{}:latest", record.id);
     }
     PendingDeploy::save(
         store,
@@ -2281,7 +2289,7 @@ impl std::fmt::Display for RemoveError {
                 "remove private connection grants before removing the Application"
             ),
             RemoveError::NotInitialized => {
-                write!(f, "platform is not initialized; run 'self-host init' first")
+                write!(f, "platform is not initialized; run 'hatago init' first")
             }
             RemoveError::NotFound(name) => write!(f, "Application '{name}' not found"),
             RemoveError::Docker(_) => write!(f, "failed to remove the Application container"),
@@ -2878,6 +2886,7 @@ pub fn live_status(
 
 #[derive(Debug)]
 pub enum EnvError {
+    Reserved(String),
     NotInitialized,
     NotFound(String),
     Docker(DockerError),
@@ -2891,8 +2900,9 @@ impl std::fmt::Display for EnvError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             EnvError::NotInitialized => {
-                write!(f, "platform is not initialized; run 'self-host init' first")
+                write!(f, "platform is not initialized; run 'hatago init' first")
             }
+            EnvError::Reserved(key) => write!(f, "reserved Application Variable '{key}'"),
             EnvError::NotFound(name) => write!(f, "Application '{name}' not found"),
             EnvError::Docker(_) => write!(f, "failed to restart the Application container"),
             EnvError::Definition(_) => {
@@ -2995,6 +3005,9 @@ pub(crate) async fn change_env(
             "an External Application has no Variables".into(),
         )));
     }
+    if value.is_some() && crate::compat::generated(key) {
+        return Err(EnvError::Reserved(key.into()));
+    }
     match value {
         Some(value) => store.set_env(app_id, key, value).await?,
         None => store.unset_env(app_id, key).await?,
@@ -3042,7 +3055,7 @@ impl std::fmt::Display for LogsError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             LogsError::NotInitialized => {
-                write!(f, "platform is not initialized; run 'self-host init' first")
+                write!(f, "platform is not initialized; run 'hatago init' first")
             }
             LogsError::NotFound(name) => write!(f, "Application '{name}' not found"),
             LogsError::Docker(_) => write!(f, "failed to stream the Application logs"),
@@ -3110,6 +3123,7 @@ pub async fn prepare_git_create_reviewed(
     source_revision: Option<String>,
 ) -> Result<PendingGitDeploy, DeployError> {
     crate::source::validate(&source)?;
+    crate::source::validate_new_args(&source, None)?;
     validate_reviewed_revision(&source, source_revision.as_deref())?;
     validate_app_name(name)?;
     if !store.is_initialized().await? {
@@ -3164,6 +3178,7 @@ pub async fn prepare_git_update_reviewed(
     source_revision: Option<String>,
     expected_git_revision: Option<String>,
 ) -> Result<PendingGitDeploy, DeployError> {
+    crate::source::validate_new_args(&source, current.git.as_ref())?;
     crate::source::validate(&source)?;
     validate_reviewed_revision(&source, source_revision.as_deref())?;
     if source_revision.is_some() != expected_git_revision.is_some() {
@@ -3647,7 +3662,13 @@ mod tests {
             .insert(private.clone(), [192, 168, 48, 1].into());
         let container = prepare_container(&store, &docker, &consumer).await.unwrap();
         assert_eq!(container.additional_networks, [private]);
-        assert_eq!(container.env, ["SELF_HOST_PROXY_IP=172.18.0.1"]);
+        assert_eq!(
+            container.env,
+            [
+                "HATAGO_PROXY_IP=172.18.0.1",
+                "SELF_HOST_PROXY_IP=172.18.0.1"
+            ]
+        );
         let project = docker.project(&project_name_for(&provider.id)).unwrap();
         assert!(!project.yaml.contains(compose_app::PROXY_IP));
     }
@@ -3869,7 +3890,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn single_image_uses_its_primary_gateway_unless_the_operator_sets_one() {
+    async fn single_image_preserves_a_saved_proxy_override_without_recreating_on_boot() {
         let store = initialized_store().await;
         let mut docker = FakeDocker::new();
         let pending = prepare_deploy_from_image(&store, "blog", "nginx", None, Default::default())
@@ -3882,21 +3903,41 @@ mod tests {
             .unwrap();
         assert_eq!(
             docker.apps.lock().unwrap()[0].env,
+            [
+                "HATAGO_PROXY_IP=192.168.80.1",
+                "SELF_HOST_PROXY_IP=192.168.80.1"
+            ]
+        );
+        docker.apps.lock().unwrap()[0]
+            .env
+            .retain(|item| !item.starts_with("HATAGO_"));
+        reconcile(&store, &docker, &FakeRoutes::new())
+            .await
+            .unwrap();
+        assert_eq!(
+            docker.apps.lock().unwrap()[0].env,
             ["SELF_HOST_PROXY_IP=192.168.80.1"]
         );
         assert!(store.get_all_env(&app.id).await.unwrap().is_empty());
-        change_env(
-            &store,
-            &docker,
-            &app.id,
-            compose_app::PROXY_IP,
-            Some("10.0.0.1"),
-        )
-        .await
-        .unwrap();
+        assert!(matches!(
+            change_env(
+                &store,
+                &docker,
+                &app.id,
+                compose_app::PROXY_IP,
+                Some("10.0.0.1")
+            )
+            .await,
+            Err(EnvError::Reserved(_))
+        ));
+        store
+            .set_env(&app.id, "SELF_HOST_PROXY_IP", "10.0.0.1")
+            .await
+            .unwrap();
+        recreate_with_env(&store, &docker, &app).await.unwrap();
         assert_eq!(
             docker.apps.lock().unwrap()[0].env,
-            ["SELF_HOST_PROXY_IP=10.0.0.1"]
+            ["SELF_HOST_PROXY_IP=10.0.0.1", "HATAGO_PROXY_IP=10.0.0.1"]
         );
     }
 
@@ -3972,15 +4013,22 @@ mod tests {
             "192.168.96.1"
         );
         assert!(next["web"].get("cap_drop").is_none());
-        change_env(
-            &store,
-            &docker,
-            &app.id,
-            compose_app::PROXY_IP,
-            Some("10.0.0.3"),
-        )
-        .await
-        .unwrap();
+        assert!(matches!(
+            change_env(
+                &store,
+                &docker,
+                &app.id,
+                compose_app::PROXY_IP,
+                Some("10.0.0.3")
+            )
+            .await,
+            Err(EnvError::Reserved(_))
+        ));
+        store
+            .set_env(&app.id, "SELF_HOST_PROXY_IP", "10.0.0.3")
+            .await
+            .unwrap();
+        recreate_with_env(&store, &docker, &app).await.unwrap();
         let last = services(&docker);
         assert_eq!(
             last["web"]["environment"][compose_app::PROXY_IP],
@@ -4443,7 +4491,7 @@ mod tests {
         .unwrap()
         .record;
         assert_eq!(path.name, "Local Build #1");
-        assert_eq!(path.image, format!("self-host-{}:latest", path.id));
+        assert_eq!(path.image, format!("hatago-{}:latest", path.id));
         let mut legacy = path.clone();
         legacy.name = "legacy".into();
         legacy.image = "self-host-legacy:latest".into();
@@ -5456,7 +5504,10 @@ services:
             .unwrap();
         assert_eq!(
             docker.apps.lock().unwrap()[0].env,
-            ["SELF_HOST_PROXY_IP=172.18.0.1"]
+            [
+                "HATAGO_PROXY_IP=172.18.0.1",
+                "SELF_HOST_PROXY_IP=172.18.0.1"
+            ]
         );
         docker.pull_failure = None;
         let deployed = update_application(&store, &docker, &routes, &app.id, Default::default())
@@ -5467,7 +5518,11 @@ services:
         assert_eq!(apps[0].image, "blog:v2");
         assert_eq!(
             apps[0].env,
-            ["TITLE=Writing", "SELF_HOST_PROXY_IP=172.18.0.1"]
+            [
+                "TITLE=Writing",
+                "HATAGO_PROXY_IP=172.18.0.1",
+                "SELF_HOST_PROXY_IP=172.18.0.1"
+            ]
         );
     }
 
@@ -5808,7 +5863,8 @@ services:
         // the dollar alone.
         assert_eq!(doc["services"]["web"]["environment"]["MODEL"], "a$$b");
         let side = doc["services"]["side"]["environment"].as_mapping().unwrap();
-        assert_eq!(side.len(), 1);
+        assert_eq!(side.len(), 2);
+        assert_eq!(side["SELF_HOST_PROXY_IP"], "172.18.0.1");
         assert_eq!(side[compose_app::PROXY_IP], "172.18.0.1");
     }
 

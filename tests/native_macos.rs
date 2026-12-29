@@ -1,10 +1,10 @@
 //! Run through scripts/test-native-macos.sh on a disposable Mac.
 #![cfg(target_os = "macos")]
 
-use self_host::apps::ApplicationRecord;
-use self_host::native::lifecycle::NativeRuntime;
-use self_host::native::macos::HelperRuntime;
-use self_host::store::{NativeDefinition, Publication, Runtime};
+use hatago::apps::ApplicationRecord;
+use hatago::native::lifecycle::NativeRuntime;
+use hatago::native::macos::HelperRuntime;
+use hatago::store::{NativeDefinition, Publication, Runtime};
 use std::time::Duration;
 
 fn record(id: &str, port: u16, peer: &str, operator_file: &str) -> ApplicationRecord {
@@ -75,7 +75,7 @@ http.server.HTTPServer(('127.0.0.1', int(sys.argv[1])), Handler).serve_forever()
             recipe: Default::default(),
         }),
         publication: Publication::Web,
-        variable_delivery: self_host::store::VariableDelivery::Referenced,
+        variable_delivery: hatago::store::VariableDelivery::Referenced,
         route_rules: vec![],
         redirects: vec![],
         rewrite_host: None,
@@ -145,7 +145,10 @@ async fn gone(pid: i32) {
 #[ignore = "requires the disposable macOS installation fixture"]
 async fn native_accounts_lifecycle_logs_and_process_groups() {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-    assert_eq!(std::env::var("SELF_HOST_NATIVE_TEST").as_deref(), Ok("1"));
+    assert_eq!(
+        hatago::compat::NATIVE_TEST.value_str().unwrap().as_deref(),
+        Some("1")
+    );
     assert_ne!(
         unsafe { libc::geteuid() },
         0,
@@ -154,7 +157,7 @@ async fn native_accounts_lifecycle_logs_and_process_groups() {
     let runtime = HelperRuntime::default();
     let a_id = "mvp-test-a";
     let b_id = "mvp-test-b";
-    let a_home = format!("{}/{a_id}/private", self_host::native::macos::DATA);
+    let a_home = format!("{}/{a_id}/private", hatago::native::macos::DATA);
     let operator_file =
         std::env::temp_dir().join(format!("self-host-operator-test-{}", std::process::id()));
     std::fs::write(&operator_file, "operator private data").unwrap();
@@ -169,8 +172,8 @@ async fn native_accounts_lifecycle_logs_and_process_groups() {
         operator_file.to_str().unwrap(),
     );
     if let Runtime::Native(definition) = &mut a.runtime {
-        definition.recipe = self_host::native::mise::NativeRecipe {
-            dependencies: vec![self_host::custom_images::Dependency {
+        definition.recipe = hatago::native::mise::NativeRecipe {
+            dependencies: vec![hatago::custom_images::Dependency {
                 tool: "node".into(),
                 version: "24".into(),
                 allow_builds: vec![],
@@ -251,12 +254,9 @@ async fn native_accounts_lifecycle_logs_and_process_groups() {
     reconnected.remove(&a, false).await.unwrap();
     // The account is retired, not deleted: macOS needs Full Disk Access to
     // delete a record and the daemon has none (#168). A retry is a no-op.
-    let a_account = self_host::native::account_name_for(a_id).unwrap();
+    let a_account = hatago::native::account_name_for(a_id).unwrap();
     assert_eq!(
-        self_host::native::resolve(&a_account)
-            .unwrap()
-            .uid
-            .to_string(),
+        hatago::native::resolve(&a_account).unwrap().uid.to_string(),
         original["uid"].to_string()
     );
     assert_eq!(

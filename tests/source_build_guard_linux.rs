@@ -118,7 +118,7 @@ fn trusted_launcher_blocks_setuid_elevation_and_refuses_root() {
     std::fs::create_dir(&fixture.0).unwrap();
     std::fs::set_permissions(&fixture.0, std::fs::Permissions::from_mode(0o755)).unwrap();
     let private = fixture.0.join("private");
-    let launcher = self_host::source_build_guard::compile(&private).unwrap();
+    let launcher = hatago::source_build_guard::compile(&private).unwrap();
     assert_eq!(
         std::fs::metadata(&private).unwrap().permissions().mode() & 0o777,
         0o700

@@ -861,7 +861,7 @@ async fn a_dns_suffix_change_voids_the_passkeys_until_recovery() {
         body["error"]
             .as_str()
             .unwrap()
-            .contains("self-host account recover")
+            .contains("hatago account recover")
     );
 }
 

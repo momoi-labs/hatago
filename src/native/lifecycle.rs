@@ -272,7 +272,12 @@ pub struct S6Runtime {
 }
 
 #[cfg(not(target_os = "macos"))]
-const DEFAULT_LINUX_BINARIES: [&str; 2] = ["/usr/bin/self-host", "/usr/local/bin/self-host"];
+const DEFAULT_LINUX_BINARIES: [&str; 4] = [
+    "/usr/bin/hatago",
+    "/usr/local/bin/hatago",
+    "/usr/bin/self-host",
+    "/usr/local/bin/self-host",
+];
 
 #[cfg(any(target_os = "linux", test))]
 fn resolve_linux_binary(
@@ -281,28 +286,23 @@ fn resolve_linux_binary(
     is_protected_executable: impl Fn(&Path) -> bool,
     exists: impl Fn(&Path) -> bool,
 ) -> PathBuf {
-    let current_self_host =
-        current_exe.filter(|path| path.file_name() == Some(std::ffi::OsStr::new("self-host")));
-    if let Some(exe) = current_self_host
-        && is_protected_executable(exe)
-    {
-        return exe.to_path_buf();
-    }
-    if let Some(candidate) = candidates.iter().find(|path| is_protected_executable(path)) {
-        return (*candidate).to_path_buf();
-    }
-    if let Some(exe) = current_self_host
-        && exists(exe)
-    {
-        return exe.to_path_buf();
-    }
-    if let Some(candidate) = candidates.iter().find(|path| exists(path)) {
-        return (*candidate).to_path_buf();
-    }
-    candidates
-        .first()
-        .map(|path| (*path).to_path_buf())
-        .unwrap_or_else(|| PathBuf::from("/usr/bin/self-host"))
+    let allowed = || {
+        current_exe
+            .into_iter()
+            .chain(candidates.iter().copied())
+            .filter(|path| crate::compat::platform_binary(path))
+    };
+    allowed()
+        .find(|path| is_protected_executable(path))
+        .or_else(|| allowed().find(|path| exists(path)))
+        .or_else(|| {
+            candidates
+                .iter()
+                .copied()
+                .find(|path| crate::compat::platform_binary(path))
+        })
+        .unwrap_or_else(|| Path::new("/usr/bin/hatago"))
+        .to_owned()
 }
 
 #[cfg(target_os = "linux")]
@@ -314,7 +314,7 @@ impl Default for S6Runtime {
     fn default() -> Self {
         Self {
             #[cfg(not(target_os = "macos"))]
-            root: "/var/lib/self-host/native".into(),
+            root: crate::paths::native_root().join("native"),
             #[cfg(target_os = "macos")]
             root: super::macos::ROOT.into(),
             #[cfg(not(target_os = "macos"))]
@@ -327,7 +327,7 @@ impl Default for S6Runtime {
             build_binary: super::macos::HELPER.into(),
             #[cfg(not(target_os = "macos"))]
             data_root: crate::paths::native_data_root()
-                .unwrap_or_else(|| "/var/lib/self-host/native-data".into()),
+                .unwrap_or_else(|| crate::paths::native_root().join("native-data")),
             #[cfg(target_os = "macos")]
             data_root: super::macos::DATA.into(),
             #[cfg(not(target_os = "macos"))]
@@ -349,7 +349,7 @@ impl S6Runtime {
                 current.as_deref(),
                 &candidates,
                 is_protected_executable,
-                |path| std::fs::symlink_metadata(path).is_ok(),
+                |path| std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file()),
             )
         }
         #[cfg(not(target_os = "linux"))]
@@ -1334,14 +1334,24 @@ fn reserved_port(port: u16) -> bool {
     if [3721, 15432].contains(&port) {
         return true;
     }
-    if ["SELF_HOST_PROXY_HTTP_PORT", "SELF_HOST_PROXY_HTTPS_PORT"]
-        .iter()
-        .any(|name| std::env::var(name).ok().and_then(|v| v.parse::<u16>().ok()) == Some(port))
-    {
+    if [
+        crate::compat::PROXY_HTTP_PORT,
+        crate::compat::PROXY_HTTPS_PORT,
+    ]
+    .iter()
+    .any(|name| {
+        name.value_str()
+            .ok()
+            .flatten()
+            .and_then(|v| v.parse::<u16>().ok())
+            == Some(port)
+    }) {
         return true;
     }
-    std::env::var("SELF_HOST_LISTEN")
+    crate::compat::LISTEN
+        .value_str()
         .ok()
+        .flatten()
         .and_then(|v| v.parse::<std::net::SocketAddr>().ok())
         .is_some_and(|address| address.port() == port)
 }
@@ -1418,10 +1428,7 @@ pub fn validate_environment(env: &[(String, String)]) -> Result<()> {
 /// caller can set one again.
 pub fn validate_new_environment(env: &[(String, String)]) -> Result<()> {
     validate_environment(env)?;
-    if let Some((key, _)) = env
-        .iter()
-        .find(|(key, _)| super::supervision::is_slot_variable(key))
-    {
+    if let Some((key, _)) = env.iter().find(|(key, _)| crate::compat::generated(key)) {
         bail!("invalid or reserved native Application Variable '{key}'");
     }
     Ok(())
@@ -2008,9 +2015,11 @@ mod tests {
         let dev_build = Path::new("/home/dev/target/debug/self-host");
         let helper_example = Path::new("/usr/local/bin/native_reboot");
         let deleted = Path::new("/usr/bin/self-host (deleted)");
+        let preferred = Path::new("/usr/bin/hatago");
         let candidates = [usr_bin, usr_local];
 
         for (current, protected, expected) in [
+            (preferred, vec![preferred, usr_bin], preferred),
             (usr_bin, vec![usr_bin, usr_local], usr_bin),
             (usr_local, vec![usr_bin, usr_local], usr_local),
             (custom, vec![custom], custom),
@@ -2028,6 +2037,18 @@ mod tests {
                 ),
                 expected,
                 "current executable: {current:?}"
+            );
+        }
+        for rejected in [
+            "hatago.old",
+            "self-host.old",
+            "unrelated",
+            "hatago (deleted)",
+        ] {
+            let path = Path::new("/opt").join(rejected);
+            assert_eq!(
+                resolve_linux_binary(Some(&path), &[&path, preferred], |_| true, |_| true),
+                preferred
             );
         }
         assert_eq!(

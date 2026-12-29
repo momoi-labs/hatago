@@ -1,4 +1,4 @@
-use self_host_console_assets::{Bundle, inventory, rust_embed};
+use hatago_console_assets::{Bundle, inventory, rust_embed};
 
 #[derive(rust_embed::RustEmbed)]
 #[folder = "console/dist/"]

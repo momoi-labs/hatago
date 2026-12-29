@@ -231,9 +231,7 @@ pub(super) async fn compose(
             if args.keys().any(|name| !super::valid_input_name(name)) {
                 return Err(invalid("build argument name is invalid"));
             }
-            for (name, value) in metadata.build_args() {
-                args.entry(name).or_insert(value);
-            }
+            metadata.add_build_args(&mut args);
             let base_images = dockerfile_policy(
                 &std::fs::read_to_string(&dockerfile)?,
                 source.strict_build,

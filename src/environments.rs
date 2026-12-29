@@ -654,7 +654,7 @@ pub(crate) async fn create<S: StateStore>(
         Ok(None) => {
             return error(
                 StatusCode::PRECONDITION_FAILED,
-                "The Platform is not initialized; run 'self-host init' first.",
+                "The Platform is not initialized; run 'hatago init' first.",
             );
         }
         Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),

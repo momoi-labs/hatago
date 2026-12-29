@@ -129,7 +129,7 @@ fn validate_key_matches_certificate(
             dir,
             lookup_backup,
             format!("{} does not match its certificate", key.display()),
-            "; run 'self-host reset' to generate a consistent certificate set",
+            "; run 'hatago reset' to generate a consistent certificate set",
         ));
     }
     Ok(())
@@ -247,7 +247,7 @@ fn verify_certificates_in(
             dir,
             lookup,
             format!("found {existing} of 4 required files"),
-            "; run 'self-host reset' before creating a new CA",
+            "; run 'hatago reset' before creating a new CA",
         ));
     }
 
@@ -264,7 +264,7 @@ fn verify_certificates_in(
             dir,
             lookup,
             "cert.pem has no Authority Key Identifier".into(),
-            "; run 'self-host reset' to prevent ambiguity with an older CA",
+            "; run 'hatago reset' to prevent ambiguity with an older CA",
         ));
     }
     let expected = [dns_suffix.to_string(), format!("*.{dns_suffix}")];
@@ -275,7 +275,7 @@ fn verify_certificates_in(
         });
         if !present {
             return Err(TlsError::ExistingCertificates(format!(
-                "cert.pem does not cover '{expected_name}'; use the original DNS Suffix or run 'self-host reset'"
+                "cert.pem does not cover '{expected_name}'; use the original DNS Suffix or run 'hatago reset'"
             )));
         }
     }
@@ -1207,7 +1207,7 @@ mod tests {
         for invalid in [invalid, newest] {
             let invalid = invalid.to_string();
             assert!(invalid.contains(&backup.display().to_string()), "{invalid}");
-            assert!(!invalid.contains("self-host reset"), "{invalid}");
+            assert!(!invalid.contains("hatago reset"), "{invalid}");
         }
     }
 
@@ -1267,7 +1267,7 @@ mod tests {
     fn assert_names_backup_not_reset(error: &TlsError, backup: &Path) {
         let error = error.to_string();
         assert!(error.contains(&backup.display().to_string()), "{error}");
-        assert!(!error.contains("self-host reset"), "{error}");
+        assert!(!error.contains("hatago reset"), "{error}");
     }
 
     #[test]

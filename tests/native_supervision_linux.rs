@@ -2,8 +2,8 @@
 //! cargo test --test native_supervision_linux -- --ignored --test-threads=1
 #![cfg(target_os = "linux")]
 
-use self_host::native::supervision::{ServiceDefinition, Supervisor};
-use self_host::native::{AccountName, CgroupRoot, ProvisionRequest, ResourceLimits, provision};
+use hatago::native::supervision::{ServiceDefinition, Supervisor};
+use hatago::native::{AccountName, CgroupRoot, ProvisionRequest, ResourceLimits, provision};
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -34,7 +34,7 @@ impl Fixture {
         fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
         fs::create_dir(root.join("services")).unwrap();
         let binary = root.join("self-host");
-        fs::copy(env!("CARGO_BIN_EXE_self-host"), &binary).unwrap();
+        fs::copy(env!("CARGO_BIN_EXE_hatago"), &binary).unwrap();
         fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
         let cgroup = PathBuf::from(format!("/sys/fs/cgroup/sf-s6-test-{id}"));
         fs::create_dir(&cgroup).unwrap();

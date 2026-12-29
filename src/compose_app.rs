@@ -22,7 +22,8 @@ use std::path::{Path, PathBuf};
 use crate::docker::APP_NETWORK;
 use crate::store::VariableDelivery;
 
-pub(crate) const PROXY_IP: &str = "SELF_HOST_PROXY_IP";
+#[cfg(test)]
+pub(crate) const PROXY_IP: &str = crate::compat::PROXY_IP.0;
 
 /// Host ports the Platform Infra already answers on. A Compose service that
 /// asks for one would either fail to start or take the Platform down with it.
@@ -567,15 +568,28 @@ impl ComposeDefinition {
             body.insert("labels".into(), to_string_mapping(&service_labels));
 
             let mut environment = mapping_of_strings(body.get("environment"));
+            let keys = crate::compat::PROXY_IP.keys();
+            let service_ip = keys
+                .into_iter()
+                .find_map(|key| environment.get(key))
+                .cloned();
             if delivery == VariableDelivery::Broadcast {
                 for (k, v) in variables {
-                    environment.insert(k.clone(), v.clone());
+                    if service_ip.is_none() || !keys.contains(&k.as_str()) {
+                        environment.insert(k.clone(), v.clone());
+                    }
                 }
             }
             if let Some(ip) = &overrides.proxy_ip {
-                environment
-                    .entry(PROXY_IP.into())
-                    .or_insert_with(|| ip.clone());
+                for key in keys {
+                    let value = service_ip
+                        .as_deref()
+                        .or_else(|| variable(variables, key))
+                        .unwrap_or(ip);
+                    environment
+                        .entry(key.into())
+                        .or_insert_with(|| value.to_owned());
+                }
             }
             if !environment.is_empty() {
                 body.insert("environment".into(), to_string_mapping(&environment));
@@ -2145,8 +2159,7 @@ services:
 
         // The daemon's own environment carries a variable of the same name
         // as one the file references. It must not be what the file reads.
-        // SAFETY: no other test in this binary reads or writes this name.
-        unsafe { std::env::set_var("SF_D1_LEAK_TEST", "leaked from the daemon") };
+        assert!(std::env::var_os("PATH").is_some());
 
         let cases = vec![
             check("unset without default reads empty in check", "    command: ${GREETING}\n", &[], Is(COMMAND, "")),
@@ -2205,7 +2218,7 @@ services:
             },
             check("a volume driver is refused", "    volumes:\n      - data:/data\nvolumes:\n  data:\n    driver: local\n", &[], Error("volume 'data': 'driver' is not supported yet")),
             check("a mount mode of z is refused", "    volumes:\n      - ./x:/x:z\n", &[], Error("service 'web': volume './x:/x:z': mount mode 'z' is not supported")),
-            check("a daemon variable of the same name does not leak", "    command: ${SF_D1_LEAK_TEST}\n", &[], Is(COMMAND, "")),
+            check("a daemon variable of the same name does not leak", "    command: ${PATH}\n", &[], Is(COMMAND, "")),
         ];
 
         for case in cases {

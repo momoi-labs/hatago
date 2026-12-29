@@ -13,17 +13,8 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// Environment variables injected per slot by the native supervisor.
-pub const SLOT_ENV_VARS: [&str; 4] = [
-    "SELF_HOST_SLOT",
-    "SELF_HOST_REPLICA_INDEX",
-    "SELF_HOST_REPLICAS",
-    "SELF_HOST_SLOT_DIR",
-];
-
-pub fn is_slot_variable(key: &str) -> bool {
-    SLOT_ENV_VARS.contains(&key)
-}
+mod slots;
+pub use slots::{SLOT_ENV_VARS, is_slot_variable, slot_environment};
 
 /// The s6 service directory name for an Application slot. Slot 1
 /// (`None`) is always `<id>`, so it keeps one identity at every replica
@@ -50,19 +41,6 @@ pub fn parse_slot_service_id(application_id: &str, service_name: &str) -> Option
     }
     let slot = rest.parse::<u32>().ok()?;
     (slot >= 2).then_some(Some(slot))
-}
-
-/// Slot metadata variables injected into every slot process environment.
-pub fn slot_environment(slot: u32, replicas: u32, slot_dir: &Path) -> Vec<(String, String)> {
-    let slot_text = slot.to_string();
-    let replicas_text = replicas.to_string();
-    let dir_text = slot_dir.display().to_string();
-    vec![
-        ("SELF_HOST_SLOT".into(), slot_text.clone()),
-        ("SELF_HOST_REPLICA_INDEX".into(), slot_text),
-        ("SELF_HOST_REPLICAS".into(), replicas_text),
-        ("SELF_HOST_SLOT_DIR".into(), dir_text),
-    ]
 }
 
 fn validate_service_id(id: &str) -> Result<()> {
@@ -169,18 +147,12 @@ impl ServiceDefinition {
         let account = AccountName::parse(&self.account)?;
         let home = super::resolve(&account)?.home;
         let mut environment = super::mise::environment(&home, &self.environment);
-        if self.effective_replicas() > 1 {
-            environment.retain(|(key, _)| !is_slot_variable(key));
-        }
-        let injected: Vec<_> = slot_environment(
+        slots::inject_slot_environment(
+            &mut environment,
             self.effective_slot(),
             self.effective_replicas(),
             self.effective_slot_dir(),
-        )
-        .into_iter()
-        .filter(|(key, _)| !environment.iter().any(|(existing, _)| existing == key))
-        .collect();
-        environment.extend(injected);
+        );
         Ok(LaunchRequest {
             application_id: self.service_id(),
             account,
@@ -420,13 +392,15 @@ pub(crate) mod host {
         Ok(true)
     }
 
-    #[cfg(target_os = "linux")]
     pub(crate) fn protected_executable(path: &Path) -> Result<()> {
+        let allowed = crate::compat::platform_binary(path);
+        #[cfg(target_os = "macos")]
+        let allowed = allowed || path == Path::new(crate::native::macos::HELPER);
+        anyhow::ensure!(allowed, "expected hatago or self-host executable");
         protected(path)?;
         ensure_executable_file(path)
     }
 
-    #[cfg(target_os = "linux")]
     pub(crate) fn ensure_executable_file(path: &Path) -> Result<()> {
         let metadata = fs::symlink_metadata(path)
             .with_context(|| format!("inspect executable path {}", path.display()))?;
@@ -620,7 +594,7 @@ pub(crate) mod host {
                 }
             }
         }
-        bail!("missing {name}; reinstall the self-host release with its complete s6 bundle")
+        bail!("missing {name}; reinstall the hatago release with its complete s6 bundle")
     }
 
     pub(crate) fn run_tool(name: &str, arguments: &[&std::ffi::OsStr]) -> Result<()> {
@@ -914,9 +888,6 @@ pub(crate) mod host {
     pub fn boot_scan(root: &Path) -> Result<()> {
         require_root()?;
         let binary = std::env::current_exe()?;
-        #[cfg(target_os = "macos")]
-        protected(&binary)?;
-        #[cfg(target_os = "linux")]
         protected_executable(&binary)?;
         for name in [
             "s6-svscan",
@@ -1042,7 +1013,7 @@ pub(crate) mod host {
             ],
         );
 
-        let new_binary = Path::new("/usr/bin/self-host");
+        let new_binary = Path::new("/usr/bin/hatago");
         let new_setlock = Path::new("/usr/libexec/self-host/s6/s6-setlock");
         let new_log = Path::new("/usr/libexec/self-host/s6/s6-log");
 
@@ -1076,7 +1047,7 @@ pub(crate) mod host {
                 .command
         };
         assert_eq!(command(&app1), ["/bin/sleep", "30"]);
-        assert_eq!(command(&worker1)[0], "/usr/bin/self-host");
+        assert_eq!(command(&worker1)[0], "/usr/bin/hatago");
         assert!(refresh().is_empty());
 
         fs::remove_dir(logs.join("app1")).unwrap();
@@ -1086,7 +1057,7 @@ pub(crate) mod host {
         assert!(
             fs::read_to_string(app1.join("run"))
                 .unwrap()
-                .contains("'/usr/bin/self-host' native-run")
+                .contains("'/usr/bin/hatago' native-run")
         );
 
         fs::remove_dir_all(&root).unwrap();
@@ -1098,7 +1069,7 @@ impl Supervisor {
     pub fn connect(root: PathBuf, binary: PathBuf) -> Result<Self> {
         host::require_root()?;
         host::protected(&root)?;
-        host::protected(&binary)?;
+        host::protected_executable(&binary)?;
         for name in [
             "s6-svscanctl",
             "s6-svc",
@@ -1694,7 +1665,9 @@ fn rewrite_worker_binary(command: &mut [String], binary: &Path) -> bool {
     if command.get(1).map(String::as_str) != Some("native-worker-run") {
         return false;
     }
-    if Path::new(program).file_name() != Some(std::ffi::OsStr::new("self-host")) {
+    if !crate::compat::platform_binary(Path::new(program))
+        || !crate::compat::platform_binary(binary)
+    {
         return false;
     }
     let Some(next) = binary.to_str() else {
@@ -1750,27 +1723,6 @@ mod tests {
         assert_eq!(parse_slot_service_id("abc123", "abc123-foo"), None);
         assert_eq!(parse_slot_service_id("abc123", "abc1234-2"), None);
         assert_eq!(parse_slot_service_id("abc123", "other-2"), None);
-    }
-
-    #[test]
-    fn slot_environment_injects_all_metadata_vars() {
-        let env = slot_environment(
-            2,
-            4,
-            Path::new("/var/lib/self-host/native-data/app/slots/2"),
-        );
-        assert_eq!(
-            env,
-            vec![
-                ("SELF_HOST_SLOT".into(), "2".into()),
-                ("SELF_HOST_REPLICA_INDEX".into(), "2".into()),
-                ("SELF_HOST_REPLICAS".into(), "4".into()),
-                (
-                    "SELF_HOST_SLOT_DIR".into(),
-                    "/var/lib/self-host/native-data/app/slots/2".into()
-                ),
-            ]
-        );
     }
 
     #[test]
@@ -1955,6 +1907,18 @@ mod tests {
         assert_eq!(worker[0], "/usr/bin/self-host");
         assert!(!rewrite_worker_binary(&mut worker, next));
 
+        assert!(rewrite_worker_binary(
+            &mut worker,
+            Path::new("/usr/bin/hatago")
+        ));
+        assert!(!rewrite_worker_binary(
+            &mut worker,
+            Path::new("/usr/bin/hatago.old")
+        ));
+        assert!(rewrite_worker_binary(&mut worker, next));
+        let mut impostor = vec!["/usr/bin/other".into(), "native-worker-run".into()];
+        assert!(!rewrite_worker_binary(&mut impostor, next));
+
         let mut regular = vec!["/usr/bin/node".into(), "server.js".into()];
         assert!(!rewrite_worker_binary(&mut regular, next));
         assert_eq!(regular[0], "/usr/bin/node");
@@ -1985,6 +1949,13 @@ mod tests {
         assert!(host::ensure_executable_file(&dir).is_err());
         assert!(host::ensure_executable_file(&non_exec).is_err());
         host::ensure_executable_file(&exec).unwrap();
+        assert!(host::protected_executable(&exec).is_err());
+        for name in ["hatago", "self-host"] {
+            let link = dir.join(name);
+            std::os::unix::fs::symlink(&exec, &link).unwrap();
+            assert!(host::ensure_executable_file(&link).is_err());
+            assert!(host::protected_executable(&link).is_err());
+        }
 
         std::fs::remove_dir_all(&dir).unwrap();
     }

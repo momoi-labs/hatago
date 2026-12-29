@@ -2,9 +2,9 @@
 //! self-host-native.service first, then run `prepare`, reboot, and run `verify`.
 #[cfg(target_os = "linux")]
 fn main() -> anyhow::Result<()> {
-    use self_host::native::lifecycle::S6Runtime;
-    use self_host::native::supervision::{ServiceDefinition, Supervisor};
-    use self_host::native::{AccountName, CgroupRoot, ProvisionRequest, ResourceLimits, provision};
+    use hatago::native::lifecycle::S6Runtime;
+    use hatago::native::supervision::{ServiceDefinition, Supervisor};
+    use hatago::native::{AccountName, CgroupRoot, ProvisionRequest, ResourceLimits, provision};
     use std::{fs, path::Path, time::Duration};
     let root = Path::new("/var/lib/self-host/native");
     let cgroup = fs::read_to_string(root.join("cgroup-root"))?;

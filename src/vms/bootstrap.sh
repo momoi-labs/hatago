@@ -5,16 +5,23 @@
 # an update streams it straight back to the Host.
 set -Eeuo pipefail
 umask 077
-: "${SELF_HOST_MISE_TOML_B64:?missing mise config}"
+HATAGO_MISE_TOML_B64="${HATAGO_MISE_TOML_B64-${SELF_HOST_MISE_TOML_B64-}}"
+: "${HATAGO_MISE_TOML_B64:?missing mise config}"
 # A machine may have neither a key nor a service: the console opens its own
 # terminal, and a workspace with nothing to serve is still a workspace.
-SELF_HOST_SSH_PUBLIC_KEY_B64="${SELF_HOST_SSH_PUBLIC_KEY_B64:-}"
-SELF_HOST_SETUP_B64="${SELF_HOST_SETUP_B64:-}"
-SELF_HOST_COMMAND_B64="${SELF_HOST_COMMAND_B64:-}"
-SELF_HOST_WEB_PORT="${SELF_HOST_WEB_PORT:-0}"
-SELF_HOST_HOSTNAME="${SELF_HOST_HOSTNAME:-}"
+HATAGO_SSH_PUBLIC_KEY_B64="${HATAGO_SSH_PUBLIC_KEY_B64-${SELF_HOST_SSH_PUBLIC_KEY_B64-}}"
+HATAGO_SETUP_B64="${HATAGO_SETUP_B64-${SELF_HOST_SETUP_B64-}}"
+HATAGO_COMMAND_B64="${HATAGO_COMMAND_B64-${SELF_HOST_COMMAND_B64-}}"
+HATAGO_WEB_PORT="${HATAGO_WEB_PORT-${SELF_HOST_WEB_PORT-}}"
+HATAGO_WEB_PORT="${HATAGO_WEB_PORT:-0}"
+HATAGO_HOSTNAME="${HATAGO_HOSTNAME-${SELF_HOST_HOSTNAME-}}"
 # Scripts written before the choice existed ran on Ubuntu.
-SELF_HOST_OS="${SELF_HOST_OS:-ubuntu}"
+HATAGO_OS="${HATAGO_OS-${SELF_HOST_OS-}}"
+HATAGO_OS="${HATAGO_OS:-ubuntu}"
+
+export SELF_HOST_OS="$HATAGO_OS" SELF_HOST_HOSTNAME="$HATAGO_HOSTNAME" SELF_HOST_WEB_PORT="$HATAGO_WEB_PORT"
+export SELF_HOST_SSH_PUBLIC_KEY_B64="$HATAGO_SSH_PUBLIC_KEY_B64" SELF_HOST_MISE_TOML_B64="$HATAGO_MISE_TOML_B64"
+export SELF_HOST_SETUP_B64="$HATAGO_SETUP_B64" SELF_HOST_COMMAND_B64="$HATAGO_COMMAND_B64"
 
 readonly config_dir=/etc/self-host-environment
 readonly dev_user=dev
@@ -53,13 +60,13 @@ progress() { step="$1"; printf 'SF_STEP %s\n' "$step"; }
 
 # The machine answers to its own name, not Lima's `lima-<instance>`.
 # cloud-init set that one from Lima's meta-data, and keeps it only if told to.
-if test -n "$SELF_HOST_HOSTNAME"; then
+if test -n "$HATAGO_HOSTNAME"; then
     printf 'preserve_hostname: true\n' > /etc/cloud/cloud.cfg.d/99-self-host-hostname.cfg
-    hostnamectl set-hostname "$SELF_HOST_HOSTNAME"
+    hostnamectl set-hostname "$HATAGO_HOSTNAME"
 fi
 
 progress system-packages
-case "$SELF_HOST_OS" in
+case "$HATAGO_OS" in
     ubuntu)
         apt-get update
         DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -78,7 +85,7 @@ case "$SELF_HOST_OS" in
         useradd_options=(-K SUB_UID_COUNT=0 -K SUB_GID_COUNT=0)
         ;;
     *)
-        printf 'Unknown operating system: %s\n' "$SELF_HOST_OS"
+        printf 'Unknown operating system: %s\n' "$HATAGO_OS"
         exit 1
         ;;
 esac
@@ -103,8 +110,8 @@ chown -R "$dev_user:$dev_user" "$dev_home/.local/state/mise" \
 install -d -o "$dev_user" -g "$dev_user" -m 0750 "$dev_home/repos" "$dev_home/.local/state/t3"
 # Keep manually added keys. Add the requested public key once, if there is one.
 touch "$dev_home/.ssh/authorized_keys"
-if test -n "$SELF_HOST_SSH_PUBLIC_KEY_B64"; then
-    printf '%s' "$SELF_HOST_SSH_PUBLIC_KEY_B64" | base64 --decode > "$stage/public-key"
+if test -n "$HATAGO_SSH_PUBLIC_KEY_B64"; then
+    printf '%s' "$HATAGO_SSH_PUBLIC_KEY_B64" | base64 --decode > "$stage/public-key"
     if ! grep -qxFf "$stage/public-key" "$dev_home/.ssh/authorized_keys"; then
         cat "$stage/public-key" >> "$dev_home/.ssh/authorized_keys"
         printf '\n' >> "$dev_home/.ssh/authorized_keys"
@@ -121,8 +128,8 @@ if ! test -x /usr/local/bin/mise; then
         --location https://mise.run --output "$stage/install-mise.sh"
     MISE_INSTALL_PATH=/usr/local/bin/mise sh "$stage/install-mise.sh"
 fi
-printf '%s' "$SELF_HOST_MISE_TOML_B64" | base64 --decode > "$stage/mise.toml"
-printf '%s' "$SELF_HOST_COMMAND_B64" | base64 --decode > "$stage/command"
+printf '%s' "$HATAGO_MISE_TOML_B64" | base64 --decode > "$stage/mise.toml"
+printf '%s' "$HATAGO_COMMAND_B64" | base64 --decode > "$stage/command"
 chmod 0644 "$stage/mise.toml"
 as_dev() {
     runuser -u "$dev_user" -- env HOME="$dev_home" \
@@ -138,7 +145,7 @@ as_dev mise install --yes
 # its dependencies and its checks, run here for the same reason: as root, with
 # network, and with the tools mise just installed already on PATH.
 progress setup
-printf '%s' "$SELF_HOST_SETUP_B64" | base64 --decode > "$stage/setup"
+printf '%s' "$HATAGO_SETUP_B64" | base64 --decode > "$stage/setup"
 # The last command carries no trailing newline, so read it on the failed read.
 while IFS= read -r command || test -n "$command"; do
     test -n "${command// /}" || continue
@@ -224,16 +231,16 @@ fi
 
 # Oracle Linux ships firewalld letting in only ssh. The machine is a device on
 # the LAN, and its service is what the Operator asked it to serve there.
-if test "$SELF_HOST_WEB_PORT" -gt 0 && systemctl is-active --quiet firewalld; then
-    firewall-cmd --quiet --permanent --add-port="$SELF_HOST_WEB_PORT/tcp"
+if test "$HATAGO_WEB_PORT" -gt 0 && systemctl is-active --quiet firewalld; then
+    firewall-cmd --quiet --permanent --add-port="$HATAGO_WEB_PORT/tcp"
     firewall-cmd --quiet --reload
 fi
 
 progress health
-if test -s "$config_dir/command" && test "$SELF_HOST_WEB_PORT" -gt 0; then
+if test -s "$config_dir/command" && test "$HATAGO_WEB_PORT" -gt 0; then
     healthy=false
     for attempt in {1..30}; do
-        if curl -fsS --max-time 2 "http://127.0.0.1:$SELF_HOST_WEB_PORT/" > /dev/null; then
+        if curl -fsS --max-time 2 "http://127.0.0.1:$HATAGO_WEB_PORT/" > /dev/null; then
             healthy=true
             break
         fi

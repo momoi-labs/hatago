@@ -82,18 +82,17 @@ pub fn compile(dir: &Path) -> anyhow::Result<PathBuf> {
 /// executable nobody else can replace is refused rather than skipped.
 #[cfg(target_os = "linux")]
 fn bundled(path: &Path) -> anyhow::Result<Option<PathBuf>> {
-    use std::os::unix::fs::PermissionsExt;
-
-    if !path.try_exists()? {
-        return Ok(None);
+    match std::fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+        Ok(_) => (),
     }
-    crate::native::supervision::host::protected(path)?;
-    let metadata = std::fs::metadata(path)?;
     anyhow::ensure!(
-        metadata.is_file() && metadata.permissions().mode() & 0o111 != 0,
-        "{} must be an executable file",
-        path.display()
+        path == Path::new(BUNDLED) || crate::compat::platform_binary(path),
+        "unexpected source build launcher"
     );
+    crate::native::supervision::host::protected(path)?;
+    crate::native::supervision::host::ensure_executable_file(path)?;
     Ok(Some(path.to_path_buf()))
 }
 
@@ -128,10 +127,13 @@ mod linux_tests {
     }
 
     #[test]
-    fn a_root_owned_executable_is_used_as_installed() {
+    fn root_ownership_does_not_authorize_an_unrelated_executable() {
         // Ubuntu 26.04 links /usr/bin/true to gnutrue, and a link is refused.
         let installed = std::fs::canonicalize("/usr/bin/true").unwrap();
-        assert_eq!(bundled(&installed).unwrap(), Some(installed));
+        crate::native::supervision::host::protected(&installed).unwrap();
+        crate::native::supervision::host::ensure_executable_file(&installed).unwrap();
+        assert!(bundled(&installed).is_err());
+        assert!(crate::native::supervision::host::protected_executable(&installed).is_err());
     }
 
     #[test]
@@ -139,9 +141,12 @@ mod linux_tests {
         let directory =
             std::env::temp_dir().join(format!("self-host-guard-{:032x}", rand::random::<u128>()));
         std::fs::create_dir(&directory).unwrap();
-        let launcher = directory.join("source-build-guard");
+        let launcher = directory.join("hatago");
         std::fs::copy("/usr/bin/true", &launcher).unwrap();
         let error = bundled(&launcher).unwrap_err();
+        std::fs::remove_file(&launcher).unwrap();
+        std::os::unix::fs::symlink("/usr/bin/true", &launcher).unwrap();
+        assert!(bundled(&launcher).is_err());
         let _ = std::fs::remove_dir_all(&directory);
         assert!(error.to_string().contains("root-owned"), "{error}");
     }

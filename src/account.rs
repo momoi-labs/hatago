@@ -31,7 +31,6 @@ pub const RECOVERY_HEADER: &str = "x-self-host-recovery";
 pub const RECOVERY_SECRET_STATE: &str = "account_recovery_secret";
 pub const OPERATOR: &str = "operator";
 pub const ROOT_RETIRED_STATE: &str = "api_key_retired_at";
-pub const CONSOLE_ORIGIN_ENV: &str = "SELF_HOST_CONSOLE_ORIGIN";
 const ACCOUNT_STATE: &str = "operator_account";
 const SESSION_HOURS: i64 = 12;
 const CEREMONY_TTL: Duration = Duration::from_secs(5 * 60);
@@ -156,7 +155,7 @@ impl Canonical {
 
     fn webauthn(&self) -> Result<Webauthn, Refusal> {
         WebauthnBuilder::new(&self.rp_id, &self.origin)
-            .and_then(|builder| builder.rp_name("self-host").build())
+            .and_then(|builder| builder.rp_name("hatago").build())
             .map_err(|error| {
                 Refusal::internal(format!(
                     "Passkeys are unavailable for {}: {error}",
@@ -198,14 +197,15 @@ fn canonical_at(origin: &str) -> Option<Canonical> {
 }
 
 pub async fn canonical<S: StateStore>(store: &S) -> Option<Canonical> {
-    if let Ok(origin) = std::env::var(CONSOLE_ORIGIN_ENV)
+    if let Some(origin) = crate::compat::CONSOLE_ORIGIN.value_str().ok()?
         && !origin.is_empty()
     {
         return canonical_at(&origin);
     }
     let suffix = store.get_state("dns_suffix").await.ok().flatten()?;
-    let port = std::env::var("SELF_HOST_PROXY_HTTPS_PORT")
-        .ok()
+    let port = crate::compat::PROXY_HTTPS_PORT
+        .value_str()
+        .ok()?
         .and_then(|value| value.parse().ok())
         .unwrap_or(443);
     canonical_for(&suffix, port)
@@ -315,14 +315,14 @@ async fn canonical_or_fail<S: StateStore>(state: &AppState<S>) -> Result<Canonic
     canonical_for_state(state).await.ok_or_else(|| {
         Refusal::new(
             StatusCode::PRECONDITION_FAILED,
-            "The Platform has no DNS Suffix yet. Run 'self-host init' first.",
+            "The Platform has no DNS Suffix yet. Run 'hatago init' first.",
         )
     })
 }
 
 fn void_message(account: &Account, canonical: &Canonical) -> String {
     format!(
-        "The passkeys were registered for {}, and the console is now {}. Changing the console address voids every passkey: run 'self-host account recover' on the Host.",
+        "The passkeys were registered for {}, and the console is now {}. Changing the console address voids every passkey: run 'hatago account recover' on the Host.",
         account.rp_id, canonical.host
     )
 }
@@ -721,7 +721,7 @@ async fn setup_authority<S: StateStore>(
     state: &AppState<S>,
     headers: &HeaderMap,
 ) -> Result<Authority, Refusal> {
-    const REFUSED: &str = "Setting up a passkey needs the Platform key, before the first passkey, or a setup key from 'self-host account recover'";
+    const REFUSED: &str = "Setting up a passkey needs the Platform key, before the first passkey, or a setup key from 'hatago account recover'";
     let key = bearer(headers).ok_or_else(|| Refusal::new(StatusCode::UNAUTHORIZED, REFUSED))?;
     if key.starts_with(SETUP_KEY_PREFIX) {
         let key = digest(key);
@@ -736,7 +736,7 @@ async fn setup_authority<S: StateStore>(
         } else {
             Err(Refusal::new(
                 StatusCode::UNAUTHORIZED,
-                "This setup key expired or was already used. Run 'self-host account recover' again.",
+                "This setup key expired or was already used. Run 'hatago account recover' again.",
             ))
         };
     }
@@ -753,7 +753,7 @@ async fn setup_authority<S: StateStore>(
     if load(&state.store).await?.is_some() {
         return Err(Refusal::new(
             StatusCode::CONFLICT,
-            "The Operator account exists. Log in with a passkey to add another, or run 'self-host account recover' on the Host.",
+            "The Operator account exists. Log in with a passkey to add another, or run 'hatago account recover' on the Host.",
         ));
     }
     Ok(Authority::Root)
@@ -1175,7 +1175,7 @@ pub(crate) async fn recover<S: StateStore>(
         .unwrap_or_default();
     if expected.is_empty() || !crate::constant_time_eq(given, &expected) {
         return Err(Refusal::forbidden(
-            "Recovery needs the secret in the Platform state. Run 'self-host account recover' on the Host as the account the Platform runs under.",
+            "Recovery needs the secret in the Platform state. Run 'hatago account recover' on the Host as the account the Platform runs under.",
         ));
     }
     let canonical = canonical_or_fail(&state).await?;

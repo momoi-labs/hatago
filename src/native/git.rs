@@ -436,18 +436,24 @@ pub fn build() -> Result<()> {
 fn apply_git_metadata_env(
     command: &mut std::process::Command,
     source: &NativeSource,
-    is_set: impl Fn(&str) -> bool,
+    existing: impl Fn(&str) -> Option<std::ffi::OsString>,
 ) {
-    let vars = [
-        ("SELF_HOST_GIT_COMMIT", Some(source.revision.as_str())),
-        ("SELF_HOST_GIT_BRANCH", source.branch.as_deref()),
-        ("SELF_HOST_GIT_TAG", source.tag.as_deref()),
-    ];
-    for (name, value) in vars {
-        if let Some(value) = value
-            && !is_set(name)
-        {
-            command.env(name, value);
+    for (names, default) in crate::compat::GIT_METADATA.into_iter().zip([
+        Some(&source.revision),
+        source.branch.as_ref(),
+        source.tag.as_ref(),
+    ]) {
+        let value = names
+            .keys()
+            .into_iter()
+            .find_map(&existing)
+            .or_else(|| default.map(Into::into));
+        if let Some(value) = value {
+            for key in names.keys() {
+                if existing(key).is_none() {
+                    command.env(key, &value);
+                }
+            }
         }
     }
 }
@@ -470,9 +476,7 @@ fn run(
         .args(&argv[1..])
         .current_dir(directory)
         .stdin(std::process::Stdio::null());
-    apply_git_metadata_env(&mut command, source, |name| {
-        std::env::var_os(name).is_some()
-    });
+    apply_git_metadata_env(&mut command, source, |name| std::env::var_os(name));
     let status = command.status()?;
     if !status.success() {
         bail!("native Git build command failed; inspect Application logs");
@@ -767,7 +771,7 @@ mod tests {
             &[
                 "/bin/sh",
                 "-ec",
-                "printf '%s|%s|%s' \"$SELF_HOST_GIT_COMMIT\" \"$SELF_HOST_GIT_BRANCH\" \"$SELF_HOST_GIT_TAG\" > injected.txt",
+                "test \"$HATAGO_GIT_COMMIT:$HATAGO_GIT_BRANCH:$HATAGO_GIT_TAG\" = \"$SELF_HOST_GIT_COMMIT:$SELF_HOST_GIT_BRANCH:$SELF_HOST_GIT_TAG\"; printf '%s|%s|%s' \"$SELF_HOST_GIT_COMMIT\" \"$SELF_HOST_GIT_BRANCH\" \"$SELF_HOST_GIT_TAG\" > injected.txt",
             ],
             &source,
         )
@@ -790,7 +794,7 @@ mod tests {
             &[
                 "/bin/sh",
                 "-ec",
-                "printf '%s|%s|%s' \"$SELF_HOST_GIT_COMMIT\" \"${SELF_HOST_GIT_BRANCH-unset}\" \"${SELF_HOST_GIT_TAG-unset}\" > omitted.txt",
+                "test \"${HATAGO_GIT_BRANCH-unset}:${HATAGO_GIT_TAG-unset}\" = unset:unset; printf '%s|%s|%s' \"$SELF_HOST_GIT_COMMIT\" \"${SELF_HOST_GIT_BRANCH-unset}\" \"${SELF_HOST_GIT_TAG-unset}\" > omitted.txt",
             ],
             &no_branch_or_tag,
         )
@@ -809,7 +813,9 @@ mod tests {
             .current_dir(&directory)
             .env("API_TOKEN", "super-secret-value")
             .env("SELF_HOST_GIT_TAG", "user-override-tag");
-        apply_git_metadata_env(&mut command, &source, |name| name == "SELF_HOST_GIT_TAG");
+        apply_git_metadata_env(&mut command, &source, |name| {
+            (name == "SELF_HOST_GIT_TAG").then(|| "user-override-tag".into())
+        });
         let output = command.output().unwrap();
         assert!(output.status.success());
 

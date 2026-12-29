@@ -18,7 +18,6 @@ use tracing_subscriber::fmt::MakeWriter;
 use uuid::Uuid;
 
 pub const SERVICE_NAME: &str = "self-host";
-pub const LOG_FORMAT_ENV: &str = "SELF_HOST_LOG_FORMAT";
 
 pub const TRACEPARENT_HEADER: HeaderName = HeaderName::from_static("traceparent");
 pub const REQUEST_ID_HEADER: HeaderName = HeaderName::from_static("x-request-id");
@@ -73,9 +72,37 @@ where
     }
 }
 
+pub fn translate_filter(filter: &str) -> String {
+    fn selector(directive: &str) -> &str {
+        directive
+            .rsplit_once('=')
+            .map_or(directive, |(target, _)| target)
+    }
+    let directives: Vec<_> = filter.split(',').map(str::trim).collect();
+    directives
+        .iter()
+        .filter_map(|directive| {
+            let Some(suffix) = directive.strip_prefix("self_host") else {
+                return Some((*directive).to_owned());
+            };
+            if !suffix.is_empty() && !suffix.starts_with("::") && !suffix.starts_with(['=', '[']) {
+                return Some((*directive).to_owned());
+            }
+            let translated = format!("hatago{suffix}");
+            (!directives
+                .iter()
+                .any(|other| selector(other) == selector(&translated)))
+            .then_some(translated)
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 pub fn init_logging(format: LogFormat, default_level: &str, output: LogOutput) {
-    let filter =
-        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_level));
+    let filter = std::env::var("RUST_LOG")
+        .ok()
+        .and_then(|raw| EnvFilter::try_new(translate_filter(&raw)).ok())
+        .unwrap_or_else(|| EnvFilter::new(default_level));
     let subscriber = match output {
         LogOutput::Stdout => make_subscriber(format, filter, io::stdout),
         LogOutput::Stderr => make_subscriber(format, filter, io::stderr),

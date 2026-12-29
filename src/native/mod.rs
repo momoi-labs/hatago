@@ -53,7 +53,7 @@ pub fn capabilities() -> Capabilities {
             None
         } else {
             Some(
-                "Install native supervision with the self-host installer before deploying native Applications.",
+                "Install native supervision with the hatago installer before deploying native Applications.",
             )
         },
     }

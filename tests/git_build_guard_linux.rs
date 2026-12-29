@@ -7,7 +7,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use self_host::source::{CredentialKind, CredentialRequest, GitSource};
+use hatago::source::{CredentialKind, CredentialRequest, GitSource};
 
 const SECRET: &str = "synthetic-source-build-private-input";
 const PROOF: &str = r#"
@@ -217,8 +217,11 @@ async fn git_http(root: PathBuf) -> (String, tokio::task::JoinHandle<()>) {
 #[ignore = "requires disposable root Linux, Docker, static C compiler and a fixture registry"]
 async fn source_build_guards_setuid_capabilities_shells_secrets_and_ignore_rules() {
     assert_eq!(
-        std::env::var("SELF_HOST_GIT_BUILD_FIXTURE").as_deref(),
-        Ok("1")
+        hatago::compat::GIT_BUILD_FIXTURE
+            .value_str()
+            .unwrap()
+            .as_deref(),
+        Some("1")
     );
     // SAFETY: scalar identity read.
     assert_eq!(unsafe { libc::geteuid() }, 0);
@@ -320,7 +323,7 @@ async fn source_build_guards_setuid_capabilities_shells_secrets_and_ignore_rules
     let revision = git(&repo, &["rev-parse", "HEAD"]);
     let (repository, server) = git_http(fixture.root.clone()).await;
     let private = fixture.root.join("private");
-    let credential = self_host::source::save_credential(
+    let credential = hatago::source::save_credential(
         &private,
         CredentialRequest {
             kind: CredentialKind::BuildSecret,
@@ -345,12 +348,12 @@ async fn source_build_guards_setuid_capabilities_shells_secrets_and_ignore_rules
         build_target: None,
         build_timeout: None,
     };
-    let built = self_host::source::build(
+    let built = hatago::source::build(
         &private,
         "fixture-build",
         &source,
         None,
-        &self_host::docker::CliDocker,
+        &hatago::docker::CliDocker,
         Default::default(),
     )
     .await
@@ -393,17 +396,17 @@ async fn source_build_guards_setuid_capabilities_shells_secrets_and_ignore_rules
     fs::write(repo.join("BadDockerfile"),format!("FROM {image}\nUSER 1001\nRUN --mount=type=secret,id=TOKEN,uid=1001,target=/tmp/fixture-secret cat /tmp/fixture-secret; exit 1\n")).unwrap();
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-m", "synthetic failed secret build"]);
-    let error = self_host::source::build(
+    let error = hatago::source::build(
         &private,
         "fixture-failed",
         &bad,
         None,
-        &self_host::docker::CliDocker,
+        &hatago::docker::CliDocker,
         Default::default(),
     )
     .await
     .unwrap_err();
-    let report = serde_json::to_string(&self_host::error::ErrorReport::new(&error)).unwrap();
+    let report = serde_json::to_string(&hatago::error::ErrorReport::new(&error)).unwrap();
     assert!(!report.contains(SECRET));
     command("docker", &["image", "rm", "-f", &built.image, &image]);
     server.abort();

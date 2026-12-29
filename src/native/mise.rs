@@ -162,7 +162,18 @@ pub(crate) fn apply(
             .build_binary
             .as_deref()
             .context("missing protected build binary")?;
+        #[cfg(target_os = "linux")]
+        anyhow::ensure!(
+            binary.file_name() == Some(std::ffi::OsStr::new("native-source-build")),
+            "unexpected native build helper"
+        );
+        #[cfg(target_os = "macos")]
+        anyhow::ensure!(
+            binary == Path::new(super::macos::HELPER),
+            "unexpected native build helper"
+        );
         super::supervision::host::protected(binary)?;
+        super::supervision::host::ensure_executable_file(binary)?;
         let path =
             std::env::temp_dir().join(format!("self-host-build-{:032x}", rand::random::<u128>()));
         let mut file = std::fs::OpenOptions::new()

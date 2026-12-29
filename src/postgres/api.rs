@@ -322,7 +322,7 @@ fn host_path(path: &std::path::Path) -> Result<(), Error> {
             "this Host".into()
         };
         return Err(Error::Invalid(format!(
-            "Nothing at {} on {host}. The path is read on the machine that runs self-host",
+            "Nothing at {} on {host}. The path is read on the machine that runs hatago",
             path.display()
         )));
     }
@@ -776,6 +776,7 @@ fn valid_variable(variable: &str) -> bool {
         && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
         && variable.len() <= 128
         && !matches!(variable, "HOME" | "USER" | "LOGNAME")
+        && !crate::compat::generated(variable)
 }
 
 async fn connect<S: StateStore>(
@@ -1219,6 +1220,9 @@ mod tests {
             "HOME",
             "USER",
             "LOGNAME",
+            "HATAGO_PROXY_IP",
+            "SELF_HOST_GIT_BRANCH",
+            "HATAGO_SLOT",
             "X\nY",
         ] {
             assert!(!valid_variable(invalid));

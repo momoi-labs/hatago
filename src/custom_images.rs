@@ -889,7 +889,7 @@ pub(crate) async fn ensure_platform_image<S: StateStore>(
         let named = next.iter().find(|image| image.recipe.name == name);
         if named.is_some_and(|image| !image.platform) {
             return Err(ErrorReport::plain(format!(
-                "A custom image named {name} already exists. Rename it so self-host can build its own"
+                "A custom image named {name} already exists. Rename it so hatago can build its own"
             )));
         }
         let id = named
