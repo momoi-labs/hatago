@@ -457,10 +457,13 @@ pub fn describe(inventory: &Inventory) -> Vec<String> {
                 .into(),
         );
         if !crate::paths::data_dir_given() {
-            lines.push(format!(
-                "native supervision under {} and the bundled s6 in /usr/libexec/self-host",
-                crate::paths::native_root().display()
-            ));
+            lines.push(match crate::paths::native_root() {
+                Ok(root) => format!(
+                    "native supervision under {} and the bundled s6 in /usr/libexec/self-host",
+                    root.display()
+                ),
+                Err(error) => format!("Cannot resolve native supervision: {error:#}"),
+            });
         }
     }
     lines.push(format!(
@@ -566,7 +569,7 @@ async fn remove_native(native: &[ApplicationRecord]) -> Result<()> {
         // removed every native Application before it; a retry finds them
         // still in the state, with nothing left to remove.
         #[cfg(target_os = "linux")]
-        if !crate::paths::native_root().join("native").try_exists()? {
+        if !crate::paths::native_root()?.join("native").try_exists()? {
             return Ok(());
         }
         #[cfg(target_os = "macos")]
@@ -595,7 +598,7 @@ fn remove_native_shared(native: &[ApplicationRecord]) -> Result<()> {
             return Ok(());
         }
         let ours: BTreeSet<&str> = native.iter().map(|app| app.id.as_str()).collect();
-        let root = crate::paths::native_root();
+        let root = crate::paths::native_root()?;
         let services = root.join("native/services");
         if root.try_exists()? {
             crate::native::supervision::host::protected(root)?;
@@ -613,6 +616,13 @@ fn remove_native_shared(native: &[ApplicationRecord]) -> Result<()> {
             Err(_) => true,
         };
         if others {
+            let data = root.join("native-data");
+            if data.try_exists()? {
+                checked(
+                    privileged("rm").arg("-rf").arg(data),
+                    "removing native data",
+                )?;
+            }
             println!(
                 "Another Platform may still run native Applications. Keeping native supervision."
             );
@@ -879,7 +889,7 @@ fn remove_unit(role: &str, owned: impl FnOnce(&str, &str) -> bool) -> Result<()>
         privileged("systemctl").args(["disable", "--now", &service]),
         &format!("stopping {service}"),
     )?;
-    if alias.is_symlink() {
+    if alias.is_symlink() && std::fs::read_link(&alias)? != Path::new("/dev/null") {
         checked(
             privileged("rm").arg("-f").arg(&alias),
             "removing service alias",

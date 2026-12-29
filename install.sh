@@ -23,7 +23,9 @@ BINARY_ONLY="${HATAGO_BINARY_ONLY-${SELF_HOST_BINARY_ONLY-}}"
 NATIVE="${HATAGO_NATIVE-${SELF_HOST_NATIVE-}}"
 COLIMA_READY_TIMEOUT="${HATAGO_COLIMA_READY_TIMEOUT-${SELF_HOST_COLIMA_READY_TIMEOUT-}}"
 COLIMA_POLL="${HATAGO_COLIMA_POLL-${SELF_HOST_COLIMA_POLL-}}"
-MAC_UPGRADE=""
+UPDATE_MACOS_HELPER="${HATAGO_UPDATE_MACOS_HELPER-${SELF_HOST_UPDATE_MACOS_HELPER-}}"
+MAC_HELPER=/Library/PrivilegedHelperTools/dev.momoi.self-host
+MAC_SUDOERS=/private/etc/sudoers.d/self-host-native
 DESEC_TOKEN=""
 
 # Resolvers for the Colima VM. Any non-empty list frees port 53 on the Mac;
@@ -68,6 +70,7 @@ INSTALL_DIR                Executable directory (default /usr/local/bin)
 HATAGO_BINARY_ONLY         Set to 1 to skip Host setup
 HATAGO_DATA_DIR            Explicit Platform data directory
 HATAGO_NATIVE              Set to 1 for Linux native boot supervision
+HATAGO_UPDATE_MACOS_HELPER Set to 1 to replace the Mac helper and s6 (renew Full Disk Access)
 HATAGO_DNS                 Hostname suffix (default home.lan)
 HATAGO_IP                  Host LAN address (default detected)
 HATAGO_RUNTIME             existing or colima (default detected)
@@ -84,13 +87,10 @@ EOF
 		return
 	fi
 
-	local os label
+	local os setting
 	os=$(detect_os)
-	if [ "$os" = darwin ]; then
-		for label in "$PLATFORM_LABEL" "$PLATFORM_LABEL.native" "$COLIMA_LABEL" "$VMNET_LABEL" dev.momoi.hatago; do
-			if [ -f "$DAEMON_DIR/$label.plist" ]; then MAC_UPGRADE=1; fi
-		done
-		if [ -f /Library/PrivilegedHelperTools/dev.momoi.self-host ]; then MAC_UPGRADE=1; fi
+	if [ "$os" = darwin ] && [ "$BINARY_ONLY" != 1 ]; then
+		detect_macos_host
 	fi
 	install_binary "$version"
 
@@ -98,13 +98,26 @@ EOF
 		exit 0
 	fi
 
-	if [ -n "$MAC_UPGRADE" ]; then
-		echo "Existing Mac Host detected. Kept launchd, native helpers, Colima and resolvers in place."
-		return
+	if [ "$os" = darwin ]; then
+		if [ -x "$MAC_HELPER" ] && [ "$UPDATE_MACOS_HELPER" = 1 ]; then
+			install_macos_helper
+		fi
+		if macos_platform_installed && macos_native_installed && macos_vmnet_installed; then
+			echo "Existing Mac Host detected. Kept launchd, Colima and resolvers in place."
+			if [ "$UPDATE_MACOS_HELPER" != 1 ]; then
+				echo "Kept the native helper and s6. To replace them, rerun with HATAGO_UPDATE_MACOS_HELPER=1 and renew Full Disk Access."
+			fi
+			return
+		fi
 	fi
 	if [ "$os" = linux ] && [ "$BINARY" = hatago ]; then
 		adopt_services
 		if unit_exists self-host.service || unit_exists hatago.service; then
+			for setting in {HATAGO,SELF_HOST}_{PUBLIC_ZONE,ACME_EMAIL,DESEC_TOKEN_FILE,DNS,IP}; do
+				if [ -n "${!setting+set}" ]; then
+					echo "Skipped $setting during upgrade. Configure DNS and the public zone separately." >&2
+				fi
+			done
 			echo "Kept the existing Platform service and configuration. Restart it when ready to use the new binary."
 			return
 		fi
@@ -116,7 +129,7 @@ EOF
 	elif [ "$BINARY" = self-host ]; then
 		unset SELF_HOST_DATA_DIR
 	fi
-	ask_public_zone
+	if [ "$os" != darwin ] || ! macos_platform_installed; then ask_public_zone; fi
 
 	case "$os" in
 		darwin) bootstrap_macos ;;
@@ -231,8 +244,8 @@ install_bundled_s6() {
 	local destination=/usr/libexec/self-host/s6
 	local licenses=/usr/share/licenses/self-host-bin/s6
 	if [[ "$target" = *-apple-darwin ]]; then
-		destination=/Library/PrivilegedHelperTools/dev.momoi.self-host.s6
-		licenses=/Library/PrivilegedHelperTools/dev.momoi.self-host.s6-licenses
+		destination="$MAC_HELPER.s6"
+		licenses="$MAC_HELPER.s6-licenses"
 		group=wheel
 		notices=(s6 skalibs)
 		check_native_macos_directory /Library/PrivilegedHelperTools
@@ -258,7 +271,10 @@ install_bundled_s6() {
 	grep -qxF "prefix $destination" "$tmpdir/s6/versions.txt" || {
 		echo "Incorrect s6 prefix for $target" >&2; exit 1;
 	}
-	if [ -n "$MAC_UPGRADE" ]; then return; fi
+	if [[ "$target" = *-apple-darwin && -x "$MAC_HELPER" && -x "$destination/s6-svscan" ]] &&
+		{ [ "$UPDATE_MACOS_HELPER" != 1 ] || [ "$BINARY_ONLY" = 1 ]; }; then
+		return
+	fi
 	echo "installing bundled s6 (requires sudo)..."
 	sudo install -d -m 755 -o root -g "$group" "$destination" "$licenses"
 	for tool in "${tools[@]}"; do
@@ -383,6 +399,37 @@ detect_arch() {
 
 # ── macOS Bootstrap ──────────────────────────────────────────────────
 
+detect_macos_host() {
+	local plist="$DAEMON_DIR/$PLATFORM_LABEL.plist"
+	if [ -f "$DAEMON_DIR/dev.momoi.hatago.plist" ]; then
+		[ ! -f "$plist" ] || { echo "Resolve duplicate Platform LaunchDaemons before installing." >&2; exit 1; }
+		PLATFORM_LABEL=dev.momoi.hatago
+		plist="$DAEMON_DIR/$PLATFORM_LABEL.plist"
+	fi
+	if [ -f "$plist" ] && [ -z "$DATA_DIR" ]; then
+		DATA_DIR="$(/usr/libexec/PlistBuddy -c "Print :EnvironmentVariables:HATAGO_DATA_DIR" "$plist" 2>/dev/null ||
+			/usr/libexec/PlistBuddy -c "Print :EnvironmentVariables:SELF_HOST_DATA_DIR" "$plist" 2>/dev/null || true)"
+	fi
+}
+
+platform_initialized() {
+	[ -f "${DATA_DIR:-$HOME/.config/$BINARY}/config.json" ] ||
+		[ -f "${DATA_DIR:-$HOME/.config/self-host}/config.json" ]
+}
+
+macos_platform_installed() {
+	[ -f "$DAEMON_DIR/$PLATFORM_LABEL.plist" ] && platform_initialized
+}
+
+macos_native_installed() {
+	[ -x "$MAC_HELPER" ] && [ -x "$MAC_HELPER.s6/s6-svscan" ] &&
+		[ -f "$MAC_SUDOERS" ] && [ -f "$DAEMON_DIR/dev.momoi.self-host.native.plist" ]
+}
+
+macos_vmnet_installed() {
+	[ -f "$DAEMON_DIR/$VMNET_LABEL.plist" ] && [ -x "$SOCKET_VMNET_PREFIX/bin/socket_vmnet" ]
+}
+
 bootstrap_macos() {
 	local operator home
 	operator="$(id -un)"
@@ -398,8 +445,40 @@ bootstrap_macos() {
 	echo "Operator: $operator"
 	echo
 
+	if ! macos_platform_installed; then
+		prepare_macos_platform "$operator" "$home"
+	fi
+	if ! macos_native_installed; then install_native_macos "$operator"; fi
+	if [ ! -f "$DAEMON_DIR/$PLATFORM_LABEL.plist" ]; then
+		install_platform_daemon "$operator" "$home"
+	fi
+	if ! macos_vmnet_installed; then install_vmnet "$home"; fi
+
+	echo
+	echo "=== Done ==="
+	echo
+	echo "The Platform is supervised by launchd and starts at boot without a login."
+	if [ -n "$CA_TRUSTED" ]; then
+		echo "  Console:   https://console.${DNS_SUFFIX} (this Host already trusts the CA)"
+	else
+		echo "  Console:   https://console.${DNS_SUFFIX} (untrusted CA here; see the warning above)"
+	fi
+	echo "  Machines:  bridged on $(lan_interface) through ${VMNET_SOCKET}"
+	echo "  Logs:      $home/Library/Logs/self-host/"
+	echo "  Status:    sudo launchctl print system/${PLATFORM_LABEL}"
+	echo "             sudo launchctl print system/${VMNET_LABEL}"
+	echo
+	echo "Validate unattended startup now: reboot the Mac and open the console"
+	echo "from another machine before anyone logs in. See docs/macos-host.md."
+}
+
+prepare_macos_platform() {
+	local operator="$1" home="$2"
 	choose_runtime
-	if [ "$RUNTIME" = "colima" ]; then
+	if [ -f "$DAEMON_DIR/$COLIMA_LABEL.plist" ]; then
+		sudo launchctl print "system/$COLIMA_LABEL" >/dev/null 2>&1 ||
+			sudo launchctl bootstrap system "$DAEMON_DIR/$COLIMA_LABEL.plist"
+	elif [ "$RUNTIME" = "colima" ]; then
 		prepare_colima "$operator" "$home"
 	elif [ -n "$DATA_DIR" ]; then
 		case "$DATA_DIR/" in
@@ -418,31 +497,9 @@ bootstrap_macos() {
 	init_platform
 	save_public_zone
 
-	configure_resolver
+	if [ ! -e "/etc/resolver/$DNS_SUFFIX" ]; then configure_resolver; fi
 
 	trust_ca
-
-	install_native_macos "$operator"
-	install_platform_daemon "$operator" "$home"
-
-	install_vmnet "$home"
-
-	echo
-	echo "=== Done ==="
-	echo
-	echo "The Platform is supervised by launchd and starts at boot without a login."
-	if [ -n "$CA_TRUSTED" ]; then
-		echo "  Console:   https://console.${DNS_SUFFIX} (this Host already trusts the CA)"
-	else
-		echo "  Console:   https://console.${DNS_SUFFIX} (untrusted CA here; see the warning above)"
-	fi
-	echo "  Machines:  bridged on $(lan_interface) through ${VMNET_SOCKET}"
-	echo "  Logs:      $home/Library/Logs/self-host/"
-	echo "  Status:    sudo launchctl print system/${PLATFORM_LABEL}"
-	echo "             sudo launchctl print system/${VMNET_LABEL}"
-	echo
-	echo "Validate unattended startup now: reboot the Mac and open the console"
-	echo "from another machine before anyone logs in. See docs/macos-host.md."
 }
 
 choose_runtime() {
@@ -875,8 +932,7 @@ save_public_zone() {
 # and break every machine that trusts the old CA. A CLI config is what a
 # finished init leaves behind, so its presence is the signal to skip.
 init_platform() {
-	if [ -f "${DATA_DIR:-$HOME/.config/$BINARY}/config.json" ] ||
-		[ -f "${DATA_DIR:-$HOME/.config/self-host}/config.json" ]; then
+	if platform_initialized; then
 		echo "the Platform is already initialized; keeping its keys and certificates."
 		return
 	fi
@@ -1140,9 +1196,27 @@ check_native_macos_directory() {
 	done
 }
 
+install_macos_helper() {
+	local helper="$MAC_HELPER" label=dev.momoi.self-host.native
+	[ -d "$tmpdir/s6" ] || { echo "A helper update requires the complete macOS release archive" >&2; exit 1; }
+	check_native_macos_directory /Library/PrivilegedHelperTools
+	local upgrading=""
+	[ -f "$helper" ] && upgrading=1
+	sudo install -m 755 -o root -g wheel "$tmpdir/$BINARY" "$helper.new"
+	sudo mv -f "$helper.new" "$helper"
+	# macOS ties a Full Disk Access grant to the helper's ad-hoc signature,
+	# which every release changes (#213).
+	if [ -n "$upgrading" ]; then
+		echo "If a native Application reads an external drive, grant Full Disk Access to"
+		echo "${helper} again in System Settings > Privacy & Security, then run"
+		echo "  sudo launchctl kickstart -k system/${label}"
+		echo "An upgrade drops that grant. See docs/macos-native-applications.md."
+	fi
+}
+
 install_native_macos() {
 	local operator="$1"
-	local helper=/Library/PrivilegedHelperTools/dev.momoi.self-host
+	local helper="$MAC_HELPER"
 	local root="/Library/Application Support/self-host/native"
 	local label=dev.momoi.self-host.native
 	# Account names are interpolated only into sudoers, never into root commands.
@@ -1156,14 +1230,14 @@ install_native_macos() {
 	sudo install -d -m 755 -o root -g wheel /Library/PrivilegedHelperTools "/Library/Application Support/self-host"
 	sudo install -d -m 700 -o root -g wheel "$root"
 	sudo install -d -m 711 -o root -g wheel "/Library/Application Support/self-host/native-data"
-	local upgrading=""
-	[ -f "$helper" ] && upgrading=1
-	sudo install -m 755 -o root -g wheel "$tmpdir/$BINARY" "$helper.new"
-	sudo mv -f "$helper.new" "$helper"
-	printf '%s ALL=(root) NOPASSWD: NOSETENV: %s native-control\n' "$operator" "$helper" > "$tmpdir/native-sudoers"
-	sudo /usr/sbin/visudo -cf "$tmpdir/native-sudoers"
-	sudo install -d -m 755 -o root -g wheel /private/etc/sudoers.d
-	sudo install -m 440 -o root -g wheel "$tmpdir/native-sudoers" /private/etc/sudoers.d/self-host-native
+	if [ ! -x "$helper" ]; then install_macos_helper; fi
+	if [ ! -f "$MAC_SUDOERS" ]; then
+		printf '%s ALL=(root) NOPASSWD: NOSETENV: %s native-control\n' "$operator" "$helper" > "$tmpdir/native-sudoers"
+		sudo /usr/sbin/visudo -cf "$tmpdir/native-sudoers"
+		sudo install -d -m 755 -o root -g wheel /private/etc/sudoers.d
+		sudo install -m 440 -o root -g wheel "$tmpdir/native-sudoers" "$MAC_SUDOERS"
+	fi
+	if [ -f "$DAEMON_DIR/$label.plist" ]; then return; fi
 	cat > "$tmpdir/native.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -1183,14 +1257,6 @@ EOF
 	/usr/bin/plutil -lint "$tmpdir/native.plist"
 	sudo install -m 644 -o root -g wheel "$tmpdir/native.plist" "$DAEMON_DIR/${label}.plist"
 	reload_daemon "$label"
-	# macOS ties a Full Disk Access grant to the helper's ad-hoc signature,
-	# which every release changes (#213).
-	if [ -n "$upgrading" ]; then
-		echo "If a native Application reads an external drive, grant Full Disk Access to"
-		echo "${helper} again in System Settings > Privacy & Security, then run"
-		echo "  sudo launchctl kickstart -k system/${label}"
-		echo "An upgrade drops that grant. See docs/macos-native-applications.md."
-	fi
 }
 
 install_platform_daemon() {

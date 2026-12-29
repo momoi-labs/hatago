@@ -77,14 +77,16 @@ ask, so the read is denied without a prompt: the folder simply looks empty.
 2. Restart the supervisor:
    `sudo launchctl kickstart -k system/dev.momoi.self-host.native`.
 
-The release binary is signed ad hoc, and macOS ties the grant to that
-signature, so **every helper replacement drops it**. On an existing Mac Host,
-`install.sh` keeps the installed helper in place during an upgrade to `hatago`
-so Full Disk Access is preserved; if you reinstall or replace the helper,
-repeat both steps
-([#213](https://github.com/momoi-labs/self-host/issues/213)). A disk image
-mounted with `hdiutil attach` does not reproduce the denial; only a real
-external drive does.
+On an existing Mac Host, `install.sh` keeps the helper and its s6 bundle
+by default. To refresh both, run `HATAGO_UPDATE_MACOS_HELPER=1 bash install.sh`
+during a maintenance window. The installer also accepts
+`SELF_HOST_UPDATE_MACOS_HELPER=1` when the new variable is unset.
+
+macOS ties Full Disk Access to the helper's ad-hoc signature. **Every helper
+replacement drops the grant.** Repeat both steps above after replacing it
+([#213](https://github.com/momoi-labs/self-host/issues/213)). Test with a real
+external drive. A disk image mounted with `hdiutil attach` does not reproduce
+the denial.
 
 ## Validate on a disposable Mac
 

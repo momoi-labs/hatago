@@ -43,8 +43,9 @@ one.
 On each deploy, the Platform sets `HATAGO_PROXY_IP` (and legacy
 `SELF_HOST_PROXY_IP`) to the gateway of
 `<project>_default` for Compose or the Application network for a single
-image. An explicit value in the service environment or Application Variables
-takes precedence. Internal-only providers have no default bridge.
+image. Both names are reserved. Only the Compose service's own `environment`
+block or a previously saved legacy Application Variable can override the
+generated value. Internal-only providers have no default bridge.
 
 Before trusting [client address headers](routing.md#client-addresses), check
 that the connection comes from that exact IP. A private connection to a

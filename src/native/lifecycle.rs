@@ -261,10 +261,10 @@ pub type HostRuntime = S6Runtime;
 
 #[derive(Debug, Clone)]
 pub struct S6Runtime {
-    root: PathBuf,
+    root: Option<PathBuf>,
     binary: PathBuf,
     build_binary: PathBuf,
-    data_root: PathBuf,
+    data_root: Option<PathBuf>,
     #[cfg(not(target_os = "macos"))]
     cgroup_root: Option<PathBuf>,
     #[cfg(target_os = "linux")]
@@ -314,9 +314,9 @@ impl Default for S6Runtime {
     fn default() -> Self {
         Self {
             #[cfg(not(target_os = "macos"))]
-            root: crate::paths::native_root().join("native"),
+            root: None,
             #[cfg(target_os = "macos")]
-            root: super::macos::ROOT.into(),
+            root: Some(super::macos::ROOT.into()),
             #[cfg(not(target_os = "macos"))]
             binary: Self::default_binary(),
             #[cfg(target_os = "macos")]
@@ -326,10 +326,9 @@ impl Default for S6Runtime {
             #[cfg(target_os = "macos")]
             build_binary: super::macos::HELPER.into(),
             #[cfg(not(target_os = "macos"))]
-            data_root: crate::paths::native_data_root()
-                .unwrap_or_else(|| crate::paths::native_root().join("native-data")),
+            data_root: crate::paths::native_data_root(),
             #[cfg(target_os = "macos")]
-            data_root: super::macos::DATA.into(),
+            data_root: Some(super::macos::DATA.into()),
             #[cfg(not(target_os = "macos"))]
             cgroup_root: None,
             #[cfg(target_os = "linux")]
@@ -363,41 +362,52 @@ impl S6Runtime {
     pub fn at(root: PathBuf, binary: PathBuf, cgroup_root: PathBuf, data_root: PathBuf) -> Self {
         let build_binary = binary.with_file_name("native-source-build");
         Self {
-            root,
+            root: Some(root),
             binary,
             build_binary,
-            data_root,
+            data_root: Some(data_root),
             cgroup_root: Some(cgroup_root),
             #[cfg(target_os = "linux")]
             samples: Default::default(),
         }
     }
 
+    fn root(&self) -> Result<PathBuf> {
+        match &self.root {
+            Some(root) => Ok(root.clone()),
+            None => Ok(crate::paths::native_root()?.join("native")),
+        }
+    }
+
+    fn data_root(&self) -> Result<PathBuf> {
+        match &self.data_root {
+            Some(root) => Ok(root.clone()),
+            None => Ok(crate::paths::native_root()?.join("native-data")),
+        }
+    }
+
     #[cfg(not(target_os = "macos"))]
     fn supervisor(&self) -> Result<Supervisor> {
+        let root = self.root()?;
         let cgroup = match &self.cgroup_root {
             Some(path) => path.clone(),
             None => PathBuf::from(
-                std::fs::read_to_string(self.root.join("cgroup-root"))
+                std::fs::read_to_string(root.join("cgroup-root"))
                     .context("native supervision is unavailable; enable self-host-native.service")?
                     .trim(),
             ),
         };
-        Supervisor::connect(
-            self.root.clone(),
-            self.binary.clone(),
-            CgroupRoot::at(cgroup)?,
-        )
+        Supervisor::connect(root, self.binary.clone(), CgroupRoot::at(cgroup)?)
     }
 
     #[cfg(target_os = "macos")]
     fn supervisor(&self) -> Result<Supervisor> {
-        Supervisor::connect(self.root.clone(), self.binary.clone())
+        Supervisor::connect(self.root()?, self.binary.clone())
     }
 
     pub fn home(&self, id: &str) -> Result<PathBuf> {
         account_name_for(id)?;
-        Ok(self.data_root.join(id))
+        Ok(self.data_root()?.join(id))
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -409,21 +419,22 @@ impl S6Runtime {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
         let definition = definition(record)?;
         validate_environment(&env)?;
+        let data_root = self.data_root()?;
         // This parent must be traversable by Application Accounts, unlike the
         // private supervisor root. Its ancestors must remain root controlled.
-        if !self.data_root.exists() {
-            protected_parent(self.data_root.parent().context("data root has no parent")?)?;
-            std::fs::create_dir(&self.data_root)?;
-            std::fs::set_permissions(&self.data_root, std::fs::Permissions::from_mode(0o711))?;
+        if !data_root.exists() {
+            protected_parent(data_root.parent().context("data root has no parent")?)?;
+            std::fs::create_dir(&data_root)?;
+            std::fs::set_permissions(&data_root, std::fs::Permissions::from_mode(0o711))?;
         }
-        protected_parent(&self.data_root)?;
+        protected_parent(&data_root)?;
         // An Application Account walks down to its home, so a data directory
         // the Operator made 0700 would fail later as a bare permission error.
-        for ancestor in self.data_root.ancestors() {
+        for ancestor in data_root.ancestors() {
             if std::fs::metadata(ancestor)?.mode() & 0o001 == 0 {
                 bail!(
                     "native Applications cannot reach {}: give {} execute permission for others (chmod o+x)",
-                    self.data_root.display(),
+                    data_root.display(),
                     ancestor.display()
                 );
             }
@@ -709,20 +720,14 @@ impl NativeRuntime for S6Runtime {
                 true
             } else {
                 let fingerprint = base.environment_fingerprint();
-                let shared = runtime
-                    .root
-                    .join("receipts")
-                    .join(format!("{}.sha256", record.id));
+                let root = runtime.root()?;
+                let shared = root.join("receipts").join(format!("{}.sha256", record.id));
                 let shared_ok = shared.exists()
                     && std::fs::read_to_string(&shared).ok().as_deref() == Some(&fingerprint);
                 shared_ok
                     || existing.iter().any(|&slot| {
                         let sid = slot_service_id(&record.id, slot);
-                        let p = runtime
-                            .root
-                            .join("services")
-                            .join(sid)
-                            .join("data/recipe-sha256");
+                        let p = root.join("services").join(sid).join("data/recipe-sha256");
                         p.exists()
                             && std::fs::read_to_string(&p).ok().as_deref() == Some(&fingerprint)
                     })
@@ -1102,7 +1107,7 @@ impl NativeRuntime for S6Runtime {
                 runtime.supervisor()?;
                 account_name_for(&record.id)?;
                 let replicas = validate_slot_target(&record, slot)?;
-                let logs = runtime.root.join("logs");
+                let logs = runtime.root()?.join("logs");
                 let mut files = Vec::new();
                 if replicas <= 1 {
                     files.push((None, logs.join(&record.id).join("recipe.log")));

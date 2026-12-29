@@ -13,7 +13,15 @@ for candidate in hatago.service self-host.service; do
 		unit="$id"
 	fi
 done
-[ -n "$unit" ] || { echo "No active Platform service" >&2; exit 1; }
+if [ -z "$unit" ] && [ "$mode" = rollback ]; then
+	for candidate in hatago.service self-host.service; do
+		[ "$(systemctl show -p LoadState --value "$candidate")" = loaded ] || continue
+		[ "$(systemctl show -p Id --value "$candidate")" = "$candidate" ] || continue
+		[ -z "$unit" ] || { echo "Two installed Platform services. Start the intended unit first." >&2; exit 1; }
+		unit="$candidate"
+	done
+fi
+[ -n "$unit" ] || { echo "No eligible Platform service for $mode" >&2; exit 1; }
 exec_start=$(systemctl show -p ExecStart --value "$unit")
 binary=${exec_start#*path=}
 binary=${binary%% *}
@@ -25,22 +33,22 @@ esac
 helper=/usr/libexec/self-host/native-source-build
 backup=/root/hatago.previous
 api="${HATAGO_API-${SELF_HOST_API-}}"
-key="${HATAGO_KEY-${SELF_HOST_KEY-}}"
-if [ -z "$key" ]; then
-	for name in hatago self-host; do
-		config="$HOME/.config/$name/config.json"
-		if [ -f "$config" ]; then
-			key=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["api_key"])' < "$config")
-			break
+paths=("$helper" "$prefix/hatago" "$prefix/self-host")
+for dir in /usr/local/bin /usr/bin; do
+	[ "$dir" != "$prefix" ] || continue
+	for path in "$dir/hatago" "$dir/self-host"; do
+		if [ "$mode" = rollback ]; then
+			[ -f "$backup/files$path" ] || continue
+		else
+			[ -e "$path" ] || [ -L "$path" ] || continue
 		fi
+		paths+=("$path")
 	done
-fi
+done
 
 healthy() {
 	systemctl is-active --quiet "$unit" &&
-		printf 'Authorization: Bearer %s\n' "$key" |
-		curl -fs --max-time 3 -H @- "${api:-http://127.0.0.1:3721}/health" |
-		grep -Eq '"status"[[:space:]]*:[[:space:]]*"ok"'
+		curl -fs --max-time 3 -o /dev/null "${api:-http://127.0.0.1:3721}/console/"
 }
 
 activate() {
@@ -68,10 +76,12 @@ replace() {
 restore() {
 	if [ -f "$backup/prefix" ]; then
 		[ "$(cat "$backup/prefix")" = "$prefix" ] || { echo "Backup prefix differs" >&2; exit 1; }
-		for path in "$helper" "$prefix/hatago" "$prefix/self-host"; do
-			if [ -f "$backup/${path##*/}" ]; then
+		for path in "${paths[@]}"; do
+			saved="$backup/files$path"
+			if [ ! -d "$backup/files" ]; then saved="$backup/${path##*/}"; fi
+			if [ -f "$saved" ]; then
 				staged=$(mktemp "$path.XXXXXX")
-				cp -a "$backup/${path##*/}" "$staged"
+				cp -a "$saved" "$staged"
 				mv -fT "$staged" "$path"
 			else
 				rm -f "$path"
@@ -81,6 +91,9 @@ restore() {
 		[ -f /root/self-host.prev ] && [ "$binary" = "$prefix/self-host" ] || { echo "No compatible backup" >&2; exit 1; }
 		replace /root/self-host.prev "$helper"
 		replace /root/self-host.prev "$binary"
+		for path in /usr/local/bin/self-host /usr/bin/self-host; do
+			if [ "$path" != "$binary" ] && [ -f "$path" ]; then replace /root/self-host.prev "$path"; fi
+		done
 	fi
 	activate
 }
@@ -90,13 +103,13 @@ case "$mode" in
 	push) ;;
 	*) exit 2 ;;
 esac
-healthy || { echo "Check /health and the remote HATAGO_API and HATAGO_KEY before deployment" >&2; exit 1; }
 [ -f "$binary" ] && [ -x /root/hatago.next ] || exit 1
 pending=$(mktemp -d /root/hatago.previous.XXXXXX)
 printf '%s\n' "$prefix" > "$pending/prefix"
-for path in "$helper" "$prefix/hatago" "$prefix/self-host"; do
+mkdir "$pending/files"
+for path in "${paths[@]}"; do
 	[ ! -L "$path" ] && [ ! -d "$path" ] || { echo "Unsafe destination $path" >&2; exit 1; }
-	if [ -f "$path" ]; then cp -a "$path" "$pending/"; fi
+	if [ -f "$path" ]; then cp -a --parents "$path" "$pending/files/"; fi
 done
 install -d -m 755 /usr/libexec/self-host
 if [ -e "$backup" ]; then
@@ -105,10 +118,14 @@ if [ -e "$backup" ]; then
 fi
 mv "$pending" "$backup"
 rm -rf "$pending.old"
-if replace /root/hatago.next "$helper" && replace /root/hatago.next "$prefix/hatago" &&
-	replace /root/hatago.next "$prefix/self-host" && activate; then
-	exit 0
-fi
+deploy() {
+	for path in "${paths[@]}"; do
+		replace /root/hatago.next "$path" || return 1
+	done
+	activate
+}
+
+if deploy; then exit 0; fi
 echo "Deployment failed, rolling back" >&2
 restore
 exit 1

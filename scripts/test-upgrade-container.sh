@@ -95,7 +95,7 @@ case "$1" in
 		;;
 	deploy)
 		SELF_HOST_BINARY_ONLY=1 bash /fixture/old-install.sh v0.31.0
-		self-host init --dns fixture.lan --host-ip 127.0.0.1 >/dev/null 2>&1
+		self-host -D /custom init --dns fixture.lan --host-ip 127.0.0.1 >/dev/null 2>&1
 		cp -a /usr/local/bin/self-host /original
 		cp "/fixture/prebuilt/$target/hatago" /root/hatago.next
 		rm /stubs/curl
@@ -104,30 +104,32 @@ case "$1" in
 set -eu
 case "$*" in
 	"is-active --quiet "*)
-		[[ "$3" = "$PRIMARY" || -f /alias ]] && kill -0 "$(cat /pid)" ;;
+		[[ "$3" = "$PRIMARY" || -f /alias ]] && [[ -e /proc/$(cat /pid)/exe ]] ;;
+	"show -p LoadState --value "*)
+		if [[ "$5" = "$PRIMARY" || -f /alias ]]; then echo loaded; else echo not-found; fi ;;
 	"show -p Id --value "*) echo "$PRIMARY" ;;
 	"show -p ExecStart --value "*)
-		echo "{ path=/usr/local/bin/${PRIMARY%.service} ; argv[]=... }" ;;
+		echo "{ path=$BIN_DIR/${PRIMARY%.service} ; argv[]=... }" ;;
 	"restart $PRIMARY")
 		echo "$*" >> /calls
 		if [[ -f /fail ]]; then rm /fail; exit 1; fi
-		if [[ -f /pid ]]; then
+		if [[ -f /pid && -e /proc/$(cat /pid)/exe ]]; then
 			kill "$(cat /pid)"
 			for ((i=0; i<100; i++)); do
 				[[ ! -e /proc/$(cat /pid)/exe ]] && break
 				sleep 0.05
 			done
 		fi
-		"/usr/local/bin/${PRIMARY%.service}" serve --no-dns >/daemon.log 2>&1 &
+		SELF_HOST_LISTEN=127.0.0.1:3722 "$BIN_DIR/${PRIMARY%.service}" -D /custom serve --no-dns >/daemon.log 2>&1 &
 		echo $! > /pid ;;
 	*) exit 1 ;;
 esac
 SH
 		chmod +x /stubs/systemctl
-		export PRIMARY=self-host.service
+		export PRIMARY=self-host.service BIN_DIR=/usr/local/bin HATAGO_API=http://localhost:3722
 		systemctl restart "$PRIMARY"
 		for ((i=0; i<100; i++)); do
-			if curl -fs http://localhost:3721/console/ -o /dev/null; then break; fi
+			if curl -fs "$HATAGO_API/console/" -o /dev/null; then break; fi
 			sleep 0.1
 		done
 		: > /calls
@@ -137,21 +139,47 @@ SH
 		cmp /usr/local/bin/hatago /root/hatago.next
 		cmp /usr/local/bin/self-host /root/hatago.next
 		[[ -z "$(getcap "$helper")" ]]
-		bash /fixture/scripts/deploy-snapshot-host.sh rollback
+		kill "$(cat /pid)"
+		for ((i=0; i<100; i++)); do
+			if ! systemctl is-active --quiet "$PRIMARY"; then break; fi
+			sleep 0.05
+		done
+		if systemctl is-active --quiet "$PRIMARY"; then exit 1; fi
+		cat > /stubs/rex <<'SH'
+#!/bin/bash
+set -eu
+case "$3" in
+	cp) cp "${4#:}" "${5#:}" ;;
+	run) unset HATAGO_API SELF_HOST_API; bash "${!#}" ;;
+	*) exit 1 ;;
+esac
+SH
+		chmod +x /stubs/rex
+		(cd /fixture && SELF_HOST_API=http://localhost:1 bash scripts/deploy-snapshot.sh fixture --rollback)
+		systemctl is-active --quiet "$PRIMARY"
 		cmp /usr/local/bin/self-host /original
 		[[ ! -e /usr/local/bin/hatago ]]
 		touch /fail
 		if bash /fixture/scripts/deploy-snapshot-host.sh push; then exit 1; fi
 		cmp /usr/local/bin/self-host /original
 		[[ ! -e /usr/local/bin/hatago ]]
-		mv /usr/local/bin/self-host /usr/local/bin/hatago
-		export PRIMARY=hatago.service
+		mv /usr/local/bin/self-host /usr/bin/hatago
+		echo local-hatago > /usr/local/bin/hatago
+		echo local-self-host > /usr/local/bin/self-host
+		sha256sum /usr/local/bin/{hatago,self-host} /usr/bin/hatago "$helper" > /before
+		export PRIMARY=hatago.service BIN_DIR=/usr/bin
 		rm /alias
 		: > /calls
 		bash /fixture/scripts/deploy-snapshot-host.sh push
 		[[ "$(cat /calls)" = "restart hatago.service" ]]
+		for path in /usr/{local/bin,bin}/{hatago,self-host} "$helper"; do
+			cmp "$path" /root/hatago.next
+		done
+		bash /fixture/scripts/deploy-snapshot-host.sh rollback
+		sha256sum --quiet -c /before
+		[[ ! -e /usr/bin/self-host && ! -f "$root/config.json" ]]
 		kill "$(cat /pid)"
-		echo "Docker snapshot deploy: authenticated /health, single-unit restart, explicit and automatic rollback passed"
+		echo "Docker snapshot deploy: no root key, inactive unit rollback, both prefixes, single-unit restart and automatic rollback passed"
 		;;
 	fresh)
 		mkdir -p /run/systemd/system
@@ -159,7 +187,12 @@ SH
 		cmp "$units/hatago-native.service" /fixture/assets/linux/hatago-native.service
 		[[ "$(readlink "$units/self-host-native.service")" = hatago-native.service ]]
 		[[ "$(cat /calls)" = $'daemon-reload\nenable --now hatago-native.service' ]]
-		echo "Docker fresh Host: hatago-native.service and legacy alias passed"
+		mkdir -p /var/lib/hatago/{native/services/another-platform,native-data/ours}
+		hatago uninstall --force
+		[[ ! -e /var/lib/hatago/native-data && -d /var/lib/hatago/native/services/another-platform ]]
+		cmp "$units/hatago-native.service" /fixture/assets/linux/hatago-native.service
+		[[ -x "$helper" && -L "$units/self-host-native.service" ]]
+		echo "Docker fresh Host: native unit, legacy alias and shared supervision preserved during uninstall, own data removed"
 		;;
 	upgrade)
 		SELF_HOST_BINARY_ONLY=1 bash /fixture/old-install.sh v0.31.0
@@ -195,6 +228,10 @@ PY
 			[[ "$(cat /calls)" = daemon-reload ]]
 			sha256sum --quiet -c /before
 		done
+		mkdir -p /var/lib/hatago/native
+		hatago init --show-key | cmp /key -
+		hatago -D "$root" init --show-key | cmp /key -
+		rmdir /var/lib/hatago/native /var/lib/hatago
 		sha256sum /usr/local/bin/{hatago,self-host} "$helper" > /installed
 		sed -i '/  hatago_/s/^[a-f0-9]\{64\}/0000000000000000000000000000000000000000000000000000000000000000/' /mirror/snapshot/checksums.txt
 		if bash /fixture/install.sh snapshot >/bad 2>&1; then exit 1; fi

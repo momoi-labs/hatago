@@ -111,11 +111,16 @@ mise run deploy-snapshot <server>
 
 `scripts/deploy-snapshot.sh` detects the single active Platform unit
 (`hatago.service` or `self-host.service`) and its install prefix, backs up the
-existing binaries to `/root/hatago.previous`, atomically replaces `hatago`,
-`self-host`, and `/usr/libexec/self-host/native-source-build`, restarts the
-active unit, and rolls back automatically if `/health` does not report
-`"status": "ok"`. Use `mise run deploy-snapshot <server> --rollback` to restore
-the previous binary manually.
+existing binaries to `/root/hatago.previous`, then replaces `hatago`,
+`self-host` and `/usr/libexec/self-host/native-source-build`. It also updates
+existing copies of both commands in `/usr/bin` and `/usr/local/bin`.
+
+The script restarts the active unit and rolls back if the public `/console/`
+page fails to respond. For a custom API address, set `HATAGO_API` (legacy
+`SELF_HOST_API`) to the base URL reachable from the Host. No API key is
+required. To restore the previous files manually, run
+`mise run deploy-snapshot <server> --rollback`. If the daemon is stopped or
+failed, rollback uses the single installed primary unit.
 
 ### macOS: `install.sh` and Homebrew cask
 
@@ -125,24 +130,26 @@ On an existing macOS Host:
 curl -fsSL https://raw.githubusercontent.com/momoi-labs/self-host/main/install.sh | bash
 ```
 
-When `install.sh` detects existing `dev.momoi.self-host*` LaunchDaemons or
-`/Library/PrivilegedHelperTools/dev.momoi.self-host`, it updates
-`/usr/local/bin/hatago` and `/usr/local/bin/self-host` and leaves LaunchDaemons,
-Colima, resolvers, and the native helper untouched. Restart the Platform daemon
-when ready:
+On a configured Host, the installer updates `/usr/local/bin/hatago` and
+`/usr/local/bin/self-host`. It keeps the LaunchDaemons, Colima, resolvers,
+native helper and s6 bundle in place. If setup stopped partway through,
+rerun the installer with the same settings to finish the missing steps,
+including vmnet. Restart the Platform daemon when ready.
 
 ```bash
 sudo launchctl kickstart -k system/dev.momoi.self-host
 ```
 
-> **Full Disk Access note (macOS native Applications):** macOS ties Full Disk
-> Access to the ad-hoc signature of
-> `/Library/PrivilegedHelperTools/dev.momoi.self-host`. Because `install.sh`
-> keeps the installed helper in place on existing Mac Hosts, upgrading to
-> `hatago` does **not** drop an existing Full Disk Access grant. If you ever
-> replace or reinstall the helper, re-add it under **System Settings > Privacy
-> & Security > Full Disk Access** and run
-> `sudo launchctl kickstart -k system/dev.momoi.self-host.native`.
+To update the privileged helper and s6 too, opt in during a maintenance
+window. The legacy setting is `SELF_HOST_UPDATE_MACOS_HELPER=1`.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/momoi-labs/self-host/main/install.sh |
+  HATAGO_UPDATE_MACOS_HELPER=1 bash
+```
+
+Replacing the helper drops its Full Disk Access grant. If native Applications
+use external drives, [renew the grant and restart the supervisor](macos-native-applications.md#external-drives).
 
 For CLI-only installs on macOS, the Homebrew cask stays `self-host` in
 `momoi-labs/homebrew-packages` and exposes both `hatago` and `self-host`
@@ -160,8 +167,9 @@ and `~/.config/self-host` (read-only):
   `Found state in both ~/.config/hatago and ~/.config/self-host. Use -D to select the intended data directory.`
 
 The same rule applies to Linux native supervision under `/var/lib/hatago` and
-`/var/lib/self-host`: if both contain native state, startup fails closed until
-the conflict is resolved.
+`/var/lib/self-host`. The Platform checks these paths when it needs native
+supervision. If both contain native state, resolve the conflict before using
+native Applications.
 
 Environment variables follow strict precedence:
 
@@ -224,15 +232,43 @@ Confirm in the console (`https://console.<your-dns-suffix>`) that:
 
 ## Rollback to `v0.31.0`
 
-Because Platform State (`schema_version = 3`), certificates, Docker resources,
-and native supervision roots are unchanged, rolling back to `v0.31.0` is safe:
+These steps assume the Host ran `self-host` before the upgrade. Keep the
+original Platform State, service arguments and environment. On a fresh
+`hatago` Host, `v0.31.0` cannot discover the new defaults or read
+`HATAGO_*` settings. Before starting it, set `SELF_HOST_DATA_DIR` to the
+existing data directory and translate the other settings to `SELF_HOST_*`.
+Check the paths for native Applications and Virtual machines before proceeding.
+An explicit data directory changes where `v0.31.0` looks for their data.
 
-1. Stop the Platform daemon (`sudo systemctl stop self-host.service` on Linux,
-   or `sudo launchctl bootout system/dev.momoi.self-host` on macOS).
-2. Reinstall `v0.31.0`:
-   - Script install: `curl -fsSL https://raw.githubusercontent.com/momoi-labs/self-host/main/install.sh | bash -s -- v0.31.0`
-   - Linux package: reinstall the saved `self-host-bin` `0.31.0` package file
-     (and re-apply `setcap` if needed).
-   - Snapshot deploy: `mise run deploy-snapshot <server> --rollback`.
-3. Start the Platform daemon again and verify `self-host --version` and
-   `self-host apps list`.
+For a snapshot deployment, `mise run deploy-snapshot <server> --rollback`
+restores the previous binaries and restarts the daemon. This returns to
+`v0.31.0` only if that was the previous build.
+
+For a script or package install, follow these steps.
+
+1. On Linux, run `systemctl show -p Id -p ExecStart hatago.service` to find the
+   primary unit and its executable. Use `self-host.service` if there is no
+   `hatago.service`. Stop the primary unit with `sudo systemctl stop <unit>`.
+   On macOS, run `sudo launchctl bootout system/dev.momoi.self-host`.
+2. Reinstall the saved `self-host-bin` 0.31.0 package, or run the installer
+   with the original executable directory. For example, for a script install
+   under `/usr/local/bin`, run
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/momoi-labs/self-host/main/install.sh |
+     HATAGO_BINARY_ONLY=1 INSTALL_DIR=/usr/local/bin bash -s -- v0.31.0
+   ```
+
+3. The old release installs only `self-host`. If the Linux unit runs
+   `/usr/local/bin/hatago serve`, use `sudo systemctl edit --full <unit>` to
+   change it to `/usr/local/bin/self-host serve`. Keep all other arguments.
+   Use `/usr/bin/self-host` for a package install. Check any drop-ins with
+   `systemctl cat <unit>`, reapply file capabilities if required, then run
+   `sudo systemctl daemon-reload` and `sudo systemctl start <unit>`.
+   On macOS, make the same executable change if needed in `ProgramArguments`
+   and run `sudo launchctl bootstrap system /Library/LaunchDaemons/dev.momoi.self-host.plist`.
+4. Verify the running daemon. From the LAN, request
+   `curl -fsS http://<host-ip>/setup/info` on the Host's HTTP proxy port and
+   check that `version` is `0.31.0`. If setup is unavailable, check `version`
+   on the authenticated `/health` endpoint. Run `self-host apps list` and
+   confirm the expected Applications are present.

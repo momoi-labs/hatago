@@ -12,7 +12,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work"/{scripts,assets/linux,crates/console-assets,prebuilt/"$target"}
 git show 82414175:install.sh > "$work/old-install.sh"
 cp install.sh LICENSE Cargo.toml "$work/"
-cp scripts/{release-s6,release-cargo,test-upgrade-container,test-release-s6,deploy-snapshot-host}.sh "$work/scripts/"
+cp scripts/{release-s6,release-cargo,test-upgrade-container,test-release-s6,deploy-snapshot,deploy-snapshot-host}.sh "$work/scripts/"
 cp assets/linux/* "$work/assets/linux/"
 cp crates/console-assets/Cargo.toml "$work/crates/console-assets/"
 

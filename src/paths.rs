@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::host_layout::HostLayout;
 
@@ -14,8 +14,23 @@ fn layout() -> &'static HostLayout {
     LAYOUT.get_or_init(|| HostLayout::discover(None).expect("cannot determine Host layout"))
 }
 
-pub fn native_root() -> &'static std::path::Path {
-    &layout().native
+pub fn native_root() -> anyhow::Result<&'static Path> {
+    #[cfg(target_os = "macos")]
+    {
+        Ok(Path::new("/Library/Application Support/self-host"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        if let Some(root) = ROOT.get() {
+            return Ok(root);
+        }
+        let root = crate::host_layout::native_root(
+            Path::new("/var/lib"),
+            Path::new("/etc/systemd/system"),
+        )?;
+        Ok(ROOT.get_or_init(|| root))
+    }
 }
 
 /// Under `cfg(test)` this is a temporary directory instead. Bootstrap writes
