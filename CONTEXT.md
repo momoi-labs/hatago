@@ -1,4 +1,4 @@
-# Self-host PaaS (LAN)
+# Hatago PaaS (LAN)
 
 A self-hosted platform for publishing applications on a local network, run by one operator, used by others on the LAN — without depending on an external service (SaaS) for the happy path.
 
@@ -62,7 +62,7 @@ An answer the Platform's proxy gives on an Application's Hostnames in place of t
 _Avoid_: rewrite (the proxy changes no request on its way in), forward, alias (an alias serves the Application)
 
 **DNS Suffix**:
-The configurable local zone suffix for the Platform under which Application Hostnames are derived. The MVP has a single DNS Suffix, set via `self-host init --dns` (default **`home.lan`**, intentionally not `.local` because of mDNS conflicts). Multiple suffixes are out of MVP scope.
+The configurable local zone suffix for the Platform under which Application Hostnames are derived. The MVP has a single DNS Suffix, set via `hatago init --dns` (default **`home.lan`**, intentionally not `.local` because of mDNS conflicts). Multiple suffixes are out of MVP scope.
 _Avoid_: domain, TLD, home.local (as default)
 
 **Zone**:

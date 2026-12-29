@@ -1,4 +1,4 @@
-# Kiso in self-host
+# Kiso in hatago
 
 The console follows Kiso. This file records product decisions. The installed
 contracts own the shared rules.
@@ -310,7 +310,7 @@ Existing contract gaps are not approved exceptions.
 2. Run `npm test --prefix console` and `npm run typecheck --prefix console`.
 3. Build the embedded bundle: `npm run build --prefix console`.
 4. From the repository root, run `cargo run -- serve`. For an isolated check,
-   use a separate `SELF_HOST_DATA_DIR`, a free `--port`, `--no-dns` and a
+   use a separate `HATAGO_DATA_DIR`, a free `--port`, `--no-dns` and a
    nonexistent `DOCKER_HOST` socket so production workloads stay untouched.
 5. Open `/console`, sign in and check `/console/` and
    `/console/setup.html`. Check fresh storage, saved themes, desktop and 390px.

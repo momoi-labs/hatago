@@ -78,8 +78,10 @@ ask, so the read is denied without a prompt: the folder simply looks empty.
    `sudo launchctl kickstart -k system/dev.momoi.self-host.native`.
 
 The release binary is signed ad hoc, and macOS ties the grant to that
-signature, so **every upgrade drops it**. Repeat both steps after each
-`install.sh` upgrade; the installer reminds you
+signature, so **every helper replacement drops it**. On an existing Mac Host,
+`install.sh` keeps the installed helper in place during an upgrade to `hatago`
+so Full Disk Access is preserved; if you reinstall or replace the helper,
+repeat both steps
 ([#213](https://github.com/momoi-labs/self-host/issues/213)). A disk image
 mounted with `hdiutil attach` does not reproduce the denial; only a real
 external drive does.
@@ -97,8 +99,8 @@ fixture waits.
 cd console && npm ci && npm run build && cd ..
 cargo build
 ./scripts/release-s6.sh aarch64-apple-darwin
-SELF_HOST_NATIVE_TEST=1 bash scripts/test-native-macos.sh \
-  target/debug/self-host target/aarch64-apple-darwin/release/s6
+HATAGO_NATIVE_TEST=1 bash scripts/test-native-macos.sh \
+  target/debug/hatago target/aarch64-apple-darwin/release/s6
 ```
 
 The fixture checks distinct non-root identities, supplementary groups, failed

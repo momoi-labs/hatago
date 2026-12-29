@@ -23,7 +23,7 @@ of its own ([the bridged network](macos-host.md#the-bridged-network-for-machines
 That daemon runs as root, unmanaged, from boot; the Platform never needs
 `sudo` for it.
 
-`SELF_HOST_LIMA_BIN` overrides the executable. Otherwise the Platform uses
+`HATAGO_LIMA_BIN` (or legacy `SELF_HOST_LIMA_BIN`) overrides the executable. Otherwise the Platform uses
 `/opt/homebrew/bin/limactl` on macOS when it is there, then `limactl` from
 `PATH`.
 
@@ -37,7 +37,7 @@ digest, boots it, and cloud-init runs the script during that boot.
 
 ## Choosing the operating system
 
-The Base OS field on the create form, or `--os` on `self-host vms create`,
+The Base OS field on the create form, or `--os` on `hatago vms create`,
 picks the image:
 
 | Base OS | `--os` | Image |

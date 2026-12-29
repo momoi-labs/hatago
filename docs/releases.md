@@ -43,12 +43,12 @@ npm ci
 npm run changeset
 ```
 
-Select `self-host`, choose the version bump, and describe the user-visible
+Select `hatago`, choose the version bump, and describe the user-visible
 change in English. Commit the generated `.changeset/*.md` with the change.
 Use a patch for fixes and a minor for new behavior. Changesets combines pending
 entries into the next version PR. Documentation-only changes need no changeset.
 
-On `main`, the Version workflow opens or updates `chore: release self-host`.
+On `main`, the Version workflow opens or updates `chore: release hatago`.
 Review its changelog and version, wait for CI, then merge it. The PR updates
 `package.json`, `package-lock.json`, `Cargo.toml`, and `Cargo.lock` together.
 Do not bump these versions by hand.
@@ -68,7 +68,7 @@ because `aws-lc-sys` does not cross-compile reliably with Zig. Linux jobs use
 Zig only to build the private s6 tools. A final job downloads the artifacts
 and runs GoReleaser to package and publish them without compiling again.
 
-CI sets `SELF_HOST_PREBUILT_DIR` to the downloaded artifacts. The Rust tool hook
+CI sets `HATAGO_PREBUILT_DIR` (legacy `SELF_HOST_PREBUILT_DIR` also works) to the downloaded artifacts. The Rust tool hook
 in `scripts/release-cargo.sh` imports each binary and its s6 bundle. It
 rejects missing executables, missing license notices and mismatched target
 metadata. Local GoReleaser runs use Cargo and `scripts/release-s6.sh` when that
@@ -76,15 +76,21 @@ variable is unset.
 
 GoReleaser produces:
 
-- Three tarballs, named `self-host_v<version>_<rust-target>.tar.gz`, with the
-  binary and MIT license. All tarballs also contain `s6/bin`, `s6/licenses`
-  and `s6/versions.txt`. Existing `install.sh` URLs keep working.
+- Six tarballs per full release — canonical
+  `hatago_v<version>_<rust-target>.tar.gz` (containing `hatago`) and legacy
+  compatibility `self-host_v<version>_<rust-target>.tar.gz` (containing
+  `self-host`), each with the MIT license, `s6/bin`, `s6/licenses` and
+  `s6/versions.txt`. Existing `install.sh` URLs keep working.
 - Two packages per Linux format, for amd64 and arm64: `.pkg.tar.zst`, `.deb`,
-  and `.rpm`. Each installs the main binary and its capability-free native
-  build copy. Each format uses its distribution's architecture and dependency
-  names.
+  and `.rpm` under the bridge package name `self-host-bin` (providing both
+  `self-host` and `hatago`). Each installs `/usr/bin/hatago`,
+  `/usr/bin/self-host`, the capability-free native build copy
+  (`/usr/libexec/self-host/native-source-build`) and the s6 tools. Each format
+  uses its distribution's architecture and dependency names.
 - `checksums.txt` with SHA-256 hashes of the downloadable packages and archives.
-- A Homebrew Cask with the Apple Silicon archive URL and its SHA-256 hash.
+- A Homebrew Cask (`self-host` in `momoi-labs/homebrew-packages`) with the
+  Apple Silicon archive URL, exposing both `hatago` and `self-host`, and its
+  SHA-256 hash.
 - A local AUR `self-host-bin` recipe with both Linux architectures and their
   hashes. It is not pushed to the AUR.
 
@@ -101,19 +107,21 @@ checks the pinned SHA-256 hashes of both upstream source archives and uses
 Zig 0.13.0 to link static musl executables for each target. Build prerequisites
 are Zig, Python 3, GNU make, curl, tar and shasum.
 
-The bundle contains the eight tools used directly by self-host, plus
+The bundle contains the eight tools used directly by hatago, plus
 `s6-supervise` and `s6-ftrigrd`. It disables execline and compiles absolute
 helper paths, following the upstream [s6 build options](https://github.com/skarnet/s6/blob/v2.15.1.0/INSTALL).
 No distribution s6 package or shared skarnet library is required.
 
 The installer, Debian, RPM and Arch packages install these executables into
-`/usr/libexec/self-host/s6`. The AUR recipe uses the same paths. License notices
+`/usr/libexec/self-host/s6` (kept frozen as the internal bridge path). The AUR
+recipe uses the same paths. License notices
 for s6, skalibs, musl and Zig, plus version metadata, go into
 `/usr/share/licenses/self-host-bin/s6`.
 The runtime prefers the complete protected bundle and retains distribution
 tools as a fallback for source builds and older installations.
 
-Bundling does not enable a daemon. `SELF_HOST_NATIVE=1` still opts into the
+Bundling does not enable a daemon. `HATAGO_NATIVE=1` (or legacy
+`SELF_HOST_NATIVE=1`) still opts into the
 Linux boot service. See [Native applications](native-applications.md#linux-boot-supervision).
 
 ## Retry or build a snapshot
@@ -163,15 +171,15 @@ HOMEBREW_TAP_TOKEN='' goreleaser release --snapshot --clean
 After the first stable release, verify all three targets where available:
 
 1. On Apple Silicon, run `brew install --cask momoi-labs/packages/self-host`, then
-   `self-host --help`. Run `brew uninstall --cask self-host` and confirm that
-   Homebrew removed its `self-host` link.
+   `hatago --help` and `self-host --help`. Run `brew uninstall --cask self-host`
+   and confirm that Homebrew removed both links.
 2. Download a release's Linux package and `checksums.txt`. Verify its hash
    with `sha256sum --check --ignore-missing checksums.txt`, then install it with
    the command for your distribution in the README.
-3. Run `self-host --help` and query the installed package with
+3. Run `hatago --help` and query the installed package with
    `pacman -Q self-host-bin`, `dpkg-query -W self-host-bin`, or
    `rpm -q self-host-bin`. Remove it with your package manager and confirm
-   `/usr/bin/self-host` is gone.
-4. For a configured Host, stop its existing daemon, start `self-host serve`,
+   `/usr/bin/hatago` and `/usr/bin/self-host` are gone.
+4. For a configured Host, stop its existing daemon, start `hatago serve`,
    open its console, and click **Applications**. The list should load. Click
    an Application to verify its details still load after the package upgrade.

@@ -239,7 +239,7 @@ screen is the exception.
     afterwards?
 11. `npm run typecheck && npm run build`, then load the screen in the real
     console from `cargo run -- serve`. For an isolated test environment,
-    initialize the same `SELF_HOST_DATA_DIR` with `cargo run -- init --dns
+    initialize the same `HATAGO_DATA_DIR` with `cargo run -- init --dns
     prototype.lan --api-key local` before starting it. Always use `local` as
     the API key for a local test environment so the Operator can unlock the
     console without retrieving a disposable key. A screenshot of the

@@ -1,6 +1,6 @@
 # Product vision
 
-Self-host helps developers and homelab enthusiasts prepare a personal Host and
+Hatago helps developers and homelab enthusiasts prepare a personal Host and
 operate Applications on their LAN. It brings Bootstrap and Application lifecycle
 management into one workflow, using existing tools instead of requiring the
 Operator to assemble and maintain every integration manually.
@@ -30,14 +30,14 @@ browser. This does not introduce multiple Platform Operators.
 - Restore the Platform and Applications configured to start after Host restart,
   without requiring an interactive login.
 
-Self-host does not own the assistant's memory model, planning workflow, coding
+Hatago does not own the assistant's memory model, planning workflow, coding
 harness or messaging integrations. Hermes owns its conversation behavior and
 access controls. T3 Code is a possible development tool, not part of the Platform.
 
 ## First useful slice
 
 Starting with a Mac that meets documented prerequisites, the Operator installs
-self-host, provides a Hermes Compose definition through the web console,
+hatago, provides a Hermes Compose definition through the web console,
 completes the required configuration and opens a working chat from another
 machine on the LAN. Persistent data survives container recreation. After the
 Mac restarts, the Platform and Hermes return without a user logging in.
@@ -52,7 +52,7 @@ completes provider authentication or browser configuration.
 | Area | Decision |
 | --- | --- |
 | Initial Host | macOS, validated on the available Apple Silicon Mac |
-| Bootstrap | Shell installer prepares self-host, Docker runtime and Compose |
+| Bootstrap | Shell installer prepares hatago, Docker runtime and Compose |
 | Platform supervision | launchd LaunchDaemon, independent of a login session |
 | MVP Application definition | Docker Compose supplied through the web console |
 | First Application | Hermes, with browser chat for two household Consumers |

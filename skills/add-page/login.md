@@ -17,13 +17,13 @@ Do not apply the authenticated list, detail or create layout to this screen.
 - At widths above 760px, the full-height help panel occupies half the page.
   Below that breakpoint, hide the panel and show the brand and server origin
   above the form. Keep key help in an expandable disclosure.
-- Place the server origin under self-host. The step title is the page's
+- Place the server origin under hatago. The step title is the page's
   visible heading.
 - Inherit the quiet fibers background from the HTML appearance attributes in
   `docs/kiso.md`. Keep it theme-aware and the form readable on its translucent
   surface. Use existing Kiso tokens. Scope layout rules to authentication.
-- Explain that `self-host init --show-key` prints the Platform key for the
-  first passkey, and that `self-host account recover` prints a setup key when
+- Explain that `hatago init --show-key` prints the Platform key for the
+  first passkey, and that `hatago account recover` prints a setup key when
   every passkey is lost.
 
 ## Credential behavior
@@ -44,7 +44,7 @@ Do not apply the authenticated list, detail or create layout to this screen.
 
 1. Run `npm run typecheck`, `npm test` and `npm run build` in `console/`.
 2. Start the real console through `cargo run -- serve` behind HTTPS, with
-   `SELF_HOST_CONSOLE_ORIGIN` set to that origin. Passkeys need a secure
+   `HATAGO_CONSOLE_ORIGIN` set to that origin. Passkeys need a secure
    context. Verify that it serves the rebuilt bundle. Use isolated Platform
    State initialized with `cargo run -- init --dns prototype.lan --api-key
    local`, and use `local` to set up the first passkey.

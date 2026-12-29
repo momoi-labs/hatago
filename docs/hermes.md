@@ -67,7 +67,7 @@ Facts about the image below were observed on September 5, 2026 with
 Same thing from the CLI, with the file saved as `hermes.yml`:
 
 ```sh
-self-host apps add --name hermes --compose-file hermes.yml --web-port 9119
+hatago apps add --name hermes --compose-file hermes.yml --web-port 9119
 ```
 
 ## Use it
@@ -77,10 +77,10 @@ Host. The browser asks for the dashboard username and password, then shows
 the chat. The second Consumer does the same from their own browser.
 
 The Platform's certificate is signed by its own CA. Each Consumer trusts it
-once, using the fingerprint `self-host init` printed on the Host:
+once, using the fingerprint `hatago init` printed on the Host:
 
 ```sh
-self-host trust-ca --from console.<suffix> --fingerprint <sha256>
+hatago trust-ca --from console.<suffix> --fingerprint <sha256>
 ```
 
 Accepting the browser warning instead works for a look, but not for a
@@ -89,11 +89,12 @@ Consumer who will use the chat every day.
 ## Where the data is
 
 `~/.hermes` in the file lands in
-`~/.config/self-host/apps/<id>/data/.hermes` on the Host, owned by the
+`~/.config/hatago/apps/<id>/data/.hermes` on a fresh Host (or
+`~/.config/self-host/apps/<id>/data/.hermes` on an upgraded Host), owned by the
 container's user. Configuration, sessions and credentials live there and
 survive:
 
-- **Restart**: the Restart button, `self-host apps restart hermes`.
+- **Restart**: the Restart button, `hatago apps restart hermes`.
 - **Container recreation**: editing the Compose file and saving, which is
   `docker compose up` again.
 - **A Platform restart** and **a Host reboot**: the containers carry
@@ -108,7 +109,7 @@ over.
 Edit the Compose file on the detail page and **Save and redeploy**. A change
 to `environment` or `image` recreates the container; a change to the web
 port only rewrites the route. Provider keys and dashboard credentials can
-also be set outside the file with `self-host apps env set hermes KEY=value`,
+also be set outside the file with `hatago apps env set hermes KEY=value`,
 which is rendered into the project on top of the file.
 
 ## When it does not work

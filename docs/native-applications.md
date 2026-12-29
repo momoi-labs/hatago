@@ -5,7 +5,8 @@ without a container, under an account that exists only for it. This
 page covers account provisioning, privilege dropping, cgroups and s6
 supervision. The console and Operator API create and operate these Applications through
 its existing task queue. Install the protected binary and start
-`self-host-native.service` before accepting native requests.
+`hatago-native.service` (or the preserved `self-host-native.service` on
+upgraded Hosts) before accepting native requests.
 
 The sections below describe the Linux runtime. The macOS MVP uses the same
 Application model with a restricted helper and foreground process groups.
@@ -90,8 +91,8 @@ Keep persistent data outside releases.
 Settings > General > Applications has source size (MiB), source file count
 and build payload (MiB) controls. Save build limits applies them to the next
 build. Discard restores the saved values. The file lives beside the Platform
-configuration, under `--data-dir` when supplied or `~/.config/self-host` by
-default. Saving does not require root. The Platform passes a snapshot of the
+configuration, under `--data-dir` when supplied or `~/.config/hatago` by
+default (`~/.config/self-host` on upgraded Hosts). Saving does not require root. The Platform passes a snapshot of the
 limits to each native build, including across privilege boundaries.
 
 The Host reads `native-build-limits.json` in that directory for native Git limits.
@@ -283,7 +284,8 @@ non-root account. A supplied account must match the assigned identity.
 }
 ```
 
-The account home is `/var/lib/self-host/native-data/<id>`. The root-owned
+The account home is `/var/lib/hatago/native-data/<id>` on fresh Hosts (and
+`/var/lib/self-host/native-data/<id>` on upgraded Hosts). The root-owned
 parent is traversable but does not list its contents. Each home is `0750`
 and belongs to its account. `working_dir` is relative to that home; omit it
 to run in the home itself. Setup runs from the home and can create the
@@ -312,8 +314,8 @@ edits finish inline without restarting the process.
 `environment` on creation reaches the first launch. Later Variable changes
 use the existing `/apps/<name>/env` routes and task queue. Identity Variables,
 `MISE_*`, the four XDG home paths, `CARGO_HOME`, `RUSTUP_HOME`, and slot
-metadata Variables (`SELF_HOST_SLOT`, `SELF_HOST_REPLICA_INDEX`,
-`SELF_HOST_REPLICAS`, `SELF_HOST_SLOT_DIR`) are reserved.
+metadata Variables (`HATAGO_SLOT`, `HATAGO_REPLICA_INDEX`, `HATAGO_REPLICAS`,
+`HATAGO_SLOT_DIR`, plus their legacy `SELF_HOST_*` equivalents) are reserved.
 A stopped Application stays stopped when its Variables change.
 
 The existing detail and log API routes report s6 observation and stream
@@ -351,13 +353,16 @@ mode `0750`. With `replicas = 1` nothing changes: one service, one cgroup, and
 `runtime.limits` apply to each slot. Three slots with a 1 GiB memory limit can
 use 3 GiB together.
 
-Every slot gets these reserved Variables, also with `replicas = 1`, so a
+Every slot gets these reserved Variables (dual-emitted with legacy
+`SELF_HOST_*` aliases for compatibility), also with `replicas = 1`, so a
 script works the same before and after scaling:
 
-- `SELF_HOST_SLOT` and `SELF_HOST_REPLICA_INDEX`: the slot number, `1..N`.
-- `SELF_HOST_REPLICAS`: `N` when the slot started. A running slot keeps the
-  value it started with. It sees a new count after its next restart.
-- `SELF_HOST_SLOT_DIR`: the slot's working directory.
+- `HATAGO_SLOT` and `HATAGO_REPLICA_INDEX` (and `SELF_HOST_SLOT`,
+  `SELF_HOST_REPLICA_INDEX`): the slot number, `1..N`.
+- `HATAGO_REPLICAS` (and `SELF_HOST_REPLICAS`): `N` when the slot started. A
+  running slot keeps the value it started with. It sees a new count after its
+  next restart.
+- `HATAGO_SLOT_DIR` (and `SELF_HOST_SLOT_DIR`): the slot's working directory.
 
 ### Scaling and single-slot targeting
 
@@ -374,15 +379,15 @@ script works the same before and after scaling:
   compares the s6 slot services with `replicas` and converges them.
 - **Slot-aware commands:** The Platform isolates the working directory only.
   A command with a fixed absolute path or a fixed identity, such as one runner
-  name, makes every slot share it. Derive both from `SELF_HOST_SLOT` or
-  `SELF_HOST_SLOT_DIR`.
+  name, makes every slot share it. Derive both from `HATAGO_SLOT` or
+  `HATAGO_SLOT_DIR`.
 - **Targeting a single slot:** Start, stop, restart, status and logs act on
   all slots by default. Pass `--slot <n>` in the CLI, `?slot=<n>` in the HTTP
   API, `"slot": n` in MCP tools (`start_app`, `stop_app`, `restart_app`,
   `app_logs`, `get_app`), or use the slot controls in the Console Summary and
   Logs tabs. An action on several slots tries every slot and reports each
   failure by slot.
-- **Status:** `GET /apps/id/<id>` and `self-host apps status <name>` return the
+- **Status:** `GET /apps/id/<id>` and `hatago apps status <name>` return the
   aggregate status plus one entry per slot with `slot`, `state` (`running`,
   `stopped`, `failed`), `health`, `pid` and `uptime_seconds`.
 
@@ -390,7 +395,7 @@ script works the same before and after scaling:
 
 Create a single unpublished native Application that downloads `actions/runner`
 once during `recipe.setup`, then copies/registers an independent runner inside
-each slot's `$SELF_HOST_SLOT_DIR` using `$SELF_HOST_SLOT` for its unique name:
+each slot's `$HATAGO_SLOT_DIR` using `$HATAGO_SLOT` for its unique name:
 
 ```json
 {
@@ -414,7 +419,7 @@ each slot's `$SELF_HOST_SLOT_DIR` using `$SELF_HOST_SLOT` for its unique name:
     "command": [
       "/bin/sh",
       "-c",
-      "set -eu; cd \"$SELF_HOST_SLOT_DIR\"; if [ ! -f ./run.sh ]; then cp -R \"$HOME/runner-dist/.\" .; fi; if [ ! -f .runner ]; then ./config.sh --unattended --url \"$RUNNER_URL\" --token \"$RUNNER_TOKEN\" --name \"${RUNNER_PREFIX}-${SELF_HOST_SLOT}\" --work _work --replace; fi; exec ./run.sh"
+      "set -eu; cd \"$HATAGO_SLOT_DIR\"; if [ ! -f ./run.sh ]; then cp -R \"$HOME/runner-dist/.\" .; fi; if [ ! -f .runner ]; then ./config.sh --unattended --url \"$RUNNER_URL\" --token \"$RUNNER_TOKEN\" --name \"${RUNNER_PREFIX}-${HATAGO_SLOT}\" --work _work --replace; fi; exec ./run.sh"
     ]
   }
 }
@@ -424,17 +429,17 @@ Operate and scale the runners from the CLI:
 
 ```sh
 # Inspect aggregate health and per-slot PID/uptime
-self-host apps status github-runner
+hatago apps status github-runner
 
 # Scale up from 3 to 5 slots (slots 1..3 keep running)
-self-host apps scale github-runner 5
+hatago apps scale github-runner 5
 
 # Restart or stream logs for a single slot
-self-host apps restart github-runner --slot 2
-self-host logs github-runner --slot 2
+hatago apps restart github-runner --slot 2
+hatago logs github-runner --slot 2
 
 # Scale back down to 2 slots (slots 3..5 stop gracefully; their dirs stay on disk)
-self-host apps scale github-runner 2
+hatago apps scale github-runner 2
 ```
 
 On macOS, use the `actions-runner-osx-arm64-*.tar.gz` archive in `recipe.setup`;
@@ -569,13 +574,15 @@ that copy after dropping privileges and enabling `NoNewPrivs`. The main binary
 may keep `cap_net_bind_service`; Linux would refuse to execute that capable
 file inside the restricted build process.
 
-`assets/linux/self-host-native.service` starts one root-owned s6 tree with
-`Delegate=cpu memory pids`. The boot command moves the supervisor into a
+`assets/linux/hatago-native.service` starts one root-owned s6 tree with
+`Delegate=cpu memory pids` (upgraded Hosts keep `self-host-native.service` in
+place with a `hatago-native.service` alias). The boot command moves the supervisor into a
 separate cgroup leaf before enabling controllers for Application cgroups.
 The service manager owns the scanner's lifetime; s6 owns Application
 processes. Restarting the Platform daemon does not restart this unit.
 
-The Linux installer opts into that unit with `SELF_HOST_NATIVE=1`. It checks
+The Linux installer opts into that unit with `HATAGO_NATIVE=1` (legacy
+`SELF_HOST_NATIVE=1` is also accepted). It checks
 the installed tools and cgroup v2 before enabling it. The default installer
 installs the bundle without enabling the unit. Installing the unit does not
 create any Applications. Native requests require the privileged Linux daemon
@@ -590,24 +597,27 @@ For development on a disposable Linux Host, install the built binary and
 unit with root ownership, then start the unit:
 
 ```sh
-sudo install -o root -g root -m 755 target/debug/self-host /usr/bin/self-host
+sudo install -o root -g root -m 755 target/debug/hatago /usr/bin/hatago
 sudo install -d -o root -g root -m 755 /usr/libexec/self-host
-sudo install -o root -g root -m 755 target/debug/self-host /usr/libexec/self-host/native-source-build
-sudo install -o root -g root -m 644 assets/linux/self-host-native.service /etc/systemd/system/
+sudo install -o root -g root -m 755 target/debug/hatago /usr/libexec/self-host/native-source-build
+sudo install -o root -g root -m 644 assets/linux/hatago-native.service /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now self-host-native.service
-sudo systemctl status self-host-native.service
+sudo systemctl enable --now hatago-native.service
+sudo systemctl status hatago-native.service
 ```
 
-The scan directory is `/var/lib/self-host/native/services`. The boot command
+The scan directory is `/var/lib/hatago/native/services` on fresh Hosts
+(`/var/lib/self-host/native/services` on upgraded Hosts). The boot command
 writes the delegated Application cgroup path to
-`/var/lib/self-host/native/cgroup-root`. `Supervisor::connect` validates that
-path and the active protected executable (`/usr/bin/self-host` for packages,
+`/var/lib/hatago/native/cgroup-root` (or `/var/lib/self-host/native/cgroup-root`).
+`Supervisor::connect` validates that
+path and the active protected executable (`/usr/bin/hatago` or
+`/usr/bin/self-host` for packages, `/usr/local/bin/hatago` or
 `/usr/local/bin/self-host` for script installs, or another root-owned install
 path). `native-scan`, daemon reconciliation, and lifecycle operations refresh
 existing s6 service scripts whenever the binary path changes. Missing s6,
 unsafe supervision paths and missing controllers fail before Application code
-runs. Use `journalctl -u self-host-native.service` for boot failures.
+runs. Use `journalctl -u hatago-native.service` for boot failures.
 
 ## API lifecycle validation
 
@@ -633,7 +643,7 @@ cargo test --test native_api_linux -- --ignored --test-threads=1
 A skipped ignored test is not Linux validation evidence.
 
 For real mise downloads, run `scripts/test-native-mise.py` as root against an
-isolated loopback daemon with `SELF_HOST_TEST_URL` and `SELF_HOST_TEST_KEY` set.
+isolated loopback daemon with `HATAGO_TEST_URL` and `HATAGO_TEST_KEY` set.
 It installs Node 22 and 24 under different Application Accounts and checks
 setup, private paths, stopped updates, failure recovery and redacted logs. It
 removes only its own fixtures after success and retains them on failure.
@@ -659,7 +669,7 @@ cargo build --example native_reboot
 sudo target/debug/examples/native_reboot prepare
 ```
 
-Reboot that disposable Host, wait for `self-host-native.service` to start,
+Reboot that disposable Host, wait for `hatago-native.service` to start,
 then verify:
 
 ```sh
@@ -674,8 +684,8 @@ place for inspection. Destroy the disposable Host when validation ends.
 ## Fresh API reboot fixtures
 
 For N3, use `examples/native_api_reboot.rs` against the running disposable
-daemon and installed native service. Set `SELF_HOST_TEST_API` to that daemon's
-Operator API and `SELF_HOST_TEST_API_KEY` to its synthetic test key. The
+daemon and installed native service. Set `HATAGO_TEST_API` to that daemon's
+Operator API and `HATAGO_TEST_API_KEY` to its synthetic test key. The
 fixture manifest contains no credential. Use a new manifest for each check:
 
 ```sh

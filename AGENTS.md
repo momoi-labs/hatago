@@ -1,4 +1,4 @@
-# self-host
+# hatago
 
 Super easy home lab PaaS for a LAN Host.
 
@@ -59,7 +59,7 @@ Run it after changing anything under `console/src/`. `cargo test` fails with
 After implementing a change:
 
 1. Start the final response with a short summary of what changed.
-2. Give concrete manual test steps for the self-host console, including what
+2. Give concrete manual test steps for the hatago console, including what
    to click and the expected result of each step.
 3. Use the real console served by `cargo run -- serve` from the repository
    root. Rebuild the console as described above when needed, verify the server
