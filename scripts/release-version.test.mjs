@@ -7,11 +7,11 @@ import { test } from "node:test";
 
 const script = resolve("scripts/release-version.mjs");
 function fixture(t) {
-  const cwd = mkdtempSync(join(tmpdir(), "self-host-version-"));
+  const cwd = mkdtempSync(join(tmpdir(), "hatago-version-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
-  writeFileSync(join(cwd, "package.json"), JSON.stringify({ version: "0.4.0" }));
-  writeFileSync(join(cwd, "Cargo.toml"), '[package]\nname = "self-host"\nversion = "0.3.0"\n\n[dependencies]\nother = "0.3.0"\n');
-  writeFileSync(join(cwd, "Cargo.lock"), 'version = 4\n\n[[package]]\nname = "other"\nversion = "0.3.0"\n\n[[package]]\nname = "self-host"\nversion = "0.3.0"\n');
+  writeFileSync(join(cwd, "package.json"), JSON.stringify({ name: "hatago", version: "0.4.0" }));
+  writeFileSync(join(cwd, "Cargo.toml"), '[package]\nname = "hatago"\nversion = "0.3.0"\n\n[dependencies]\nother = "0.3.0"\n');
+  writeFileSync(join(cwd, "Cargo.lock"), 'version = 4\n\n[[package]]\nname = "other"\nversion = "0.3.0"\n\n[[package]]\nname = "hatago"\nversion = "0.3.0"\n');
   return cwd;
 }
 function run(cwd, ...args) {
@@ -37,9 +37,9 @@ test("sync fails without partially writing malformed manifests", (t) => {
 
 test("notes contains only the current release and requires an entry", (t) => {
   const cwd = fixture(t);
-  writeFileSync(join(cwd, "CHANGELOG.md"), "# self-host\n\n## 0.4.0\n\n### Minor Changes\n\n- Packages.\n\n## 0.3.0\n\n- Previous release.\n");
+  writeFileSync(join(cwd, "CHANGELOG.md"), "# hatago\n\n## 0.4.0\n\n### Minor Changes\n\n- Packages.\n\n## 0.3.0\n\n- Previous release.\n");
   assert.equal(run(cwd, "notes").stdout, "### Minor Changes\n\n- Packages.\n");
-  writeFileSync(join(cwd, "CHANGELOG.md"), "# self-host\n");
+  writeFileSync(join(cwd, "CHANGELOG.md"), "# hatago\n");
   assert.notEqual(run(cwd, "notes").status, 0);
 });
 
@@ -51,7 +51,7 @@ test("the version workflow pushes the tag and hands it to the release only once"
   const pkg = JSON.parse(readFileSync(join(cwd, "package.json")));
   pkg.version = "0.3.0";
   writeFileSync(join(cwd, "package.json"), JSON.stringify(pkg));
-  writeFileSync(join(cwd, ".changeset/test.md"), '---\n"self-host": minor\n---\n\nPublish packages.\n');
+  writeFileSync(join(cwd, ".changeset/test.md"), '---\n"hatago": minor\n---\n\nPublish packages.\n');
   symlinkSync(resolve("node_modules"), join(cwd, "node_modules"), "dir");
   const exec = (cmd, args, env = {}) => {
     const result = spawnSync(cmd, args, {

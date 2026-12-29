@@ -14,23 +14,26 @@
 #
 # Run it as the user the Platform runs as: the Operator on macOS, root on a
 # Linux Host installed from the package (sudo -E bash validate-cleanup.sh).
-#
-# Environment:
-#   SELF_HOST_API   API base URL   (default http://127.0.0.1:3721)
-#   SELF_HOST_KEY   API key        (default: `self-host init --show-key`)
 
 set -euo pipefail
 
-API="${SELF_HOST_API:-http://127.0.0.1:3721}"
-KEY="${SELF_HOST_KEY:-}"
+if [ "${1-}" = --help ]; then
+	echo "Set HATAGO_API to the API URL and HATAGO_KEY to the key. Both accept SELF_HOST_* fallbacks."
+	exit 0
+fi
+
+API="${HATAGO_API-${SELF_HOST_API-}}"
+API="${API:-http://127.0.0.1:3721}"
+KEY="${HATAGO_KEY-${SELF_HOST_KEY-}}"
 IMAGE="busybox:1.36"
 FAILED=0
 CREATED=()
 
 if [ -z "$KEY" ]; then
-	KEY="$(self-host init --show-key 2>/dev/null | tail -1 | tr -d '[:space:]')"
+	command -v hatago >/dev/null && cli=hatago || cli=self-host
+	KEY="$("$cli" init --show-key 2>/dev/null | tail -1 | tr -d '[:space:]')"
 fi
-[ -n "$KEY" ] || { echo "no API key; set SELF_HOST_KEY" >&2; exit 2; }
+[ -n "$KEY" ] || { echo "no API key; set HATAGO_KEY" >&2; exit 2; }
 command -v python3 >/dev/null || { echo "python3 is required" >&2; exit 2; }
 command -v docker >/dev/null || { echo "docker is required" >&2; exit 2; }
 
@@ -114,7 +117,7 @@ if [ -n "$before" ]; then
 	echo "prune already has something to remove on this Host:"
 	echo "$before" | sed 's/^/    /'
 	echo "This run checks prune by running it, which would remove those too."
-	echo "Run 'self-host prune' first if they are garbage, then run this again."
+	echo "Run 'hatago prune' first if they are garbage, then run this again."
 	exit 3
 fi
 

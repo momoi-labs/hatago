@@ -68,7 +68,7 @@ jobs:
       - name: Test installation and supervision without system s6
         if: matrix.target == 'x86_64-unknown-linux-gnu'
         run: |
-          docker run --rm --network none -e SELF_HOST_RELEASE_TEST=1 \
+          docker run --rm --network none -e HATAGO_RELEASE_TEST="${HATAGO_RELEASE_TEST-${SELF_HOST_RELEASE_TEST-1}}" \
             -v "$PWD:/source:ro" ubuntu:24.04 \
             bash /source/scripts/test-release-s6.sh \
             /source/target/x86_64-unknown-linux-gnu/release/s6 /source/install.sh
@@ -96,5 +96,5 @@ jobs:
           target: aarch64-apple-darwin
       - name: Exercise macOS native supervision
         run: |
-          SELF_HOST_NATIVE_TEST=1 bash scripts/test-native-macos.sh \
-            target/debug/self-host target/aarch64-apple-darwin/release/s6
+          HATAGO_NATIVE_TEST="${HATAGO_NATIVE_TEST-${SELF_HOST_NATIVE_TEST-1}}" bash scripts/test-native-macos.sh \
+            target/debug/hatago target/aarch64-apple-darwin/release/s6

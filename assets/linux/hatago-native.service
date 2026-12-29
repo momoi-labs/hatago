@@ -1,0 +1,19 @@
+[Unit]
+Description=hatago native Application supervision
+After=local-fs.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+ExecStart=/usr/local/bin/hatago native-scan --root /var/lib/hatago/native
+Restart=on-failure
+RestartSec=2
+Delegate=cpu memory pids
+KillMode=control-group
+TimeoutStopSec=30
+UMask=0077
+StateDirectory=hatago
+
+[Install]
+WantedBy=multi-user.target

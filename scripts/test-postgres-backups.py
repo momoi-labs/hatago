@@ -4,10 +4,10 @@
 Never use a production daemon: this run replaces the Host's backup storage.
 It refuses to start when the Host already has one.
 
-SELF_HOST_TEST_URL points to the isolated API. SELF_HOST_TEST_KEY holds its key.
-SELF_HOST_TEST_ANY_ADDRESS=1 allows an API that is not on loopback.
-SELF_HOST_TEST_S3_IMAGE names the S3 server image (default: versity/versitygw).
-SELF_HOST_TEST_S3_ADDRESS is an address of this Host that the daemon and the
+HATAGO_TEST_URL points to the isolated API. HATAGO_TEST_KEY holds its key.
+HATAGO_TEST_ANY_ADDRESS=1 allows an API that is not on loopback.
+HATAGO_TEST_S3_IMAGE names the S3 server image (default: versity/versitygw).
+HATAGO_TEST_S3_ADDRESS is an address of this Host that the daemon and the
 database containers both reach (default: the address of the default route).
 A firewall that blocks containers from the Host's ports needs an address it
 lets through.
@@ -31,13 +31,15 @@ import urllib.parse
 import urllib.request
 import uuid
 
-BASE = os.environ["SELF_HOST_TEST_URL"].rstrip("/")
-KEY = os.environ["SELF_HOST_TEST_KEY"]
+from fixture_env import fixture_env
+
+BASE = fixture_env("URL").rstrip("/")
+KEY = fixture_env("KEY")
 MAJOR = 17
-if not os.environ.get("SELF_HOST_TEST_ANY_ADDRESS"):
+if not fixture_env("ANY_ADDRESS", None):
     assert urllib.parse.urlsplit(BASE).hostname in {"127.0.0.1", "localhost", "::1"}, "Use the disposable Host's loopback API"
 PREFIX = "bk-test-" + uuid.uuid4().hex[:8]
-S3_IMAGE = os.environ.get("SELF_HOST_TEST_S3_IMAGE", "versity/versitygw:latest")
+S3_IMAGE = fixture_env("S3_IMAGE", "versity/versitygw:latest")
 NETWORK = PREFIX + "-net"
 S3_CONTAINER = PREFIX + "-s3"
 TLS_CONTAINER = PREFIX + "-tls"
@@ -91,7 +93,7 @@ print("Disposable fixture prefix:", PREFIX)
 
 # An S3 server of this run's own. pgBackRest speaks HTTPS only, so a TLS
 # proxy with a self-signed certificate stands in front of it.
-address = os.environ.get("SELF_HOST_TEST_S3_ADDRESS") or host_address()
+address = fixture_env("S3_ADDRESS", None) or host_address()
 with socket.socket() as probe:
     probe.bind((address, 0))
     port = probe.getsockname()[1]

@@ -1,13 +1,13 @@
 version: 2
-project_name: self-host
+project_name: hatago
 
 builds:
   - id: linux
     builder: rust
     # CI supplies binaries from the parallel build jobs. Local runs use Cargo.
-    tool: '{{ if index .Env "SELF_HOST_PREBUILT_DIR" }}./scripts/release-cargo.sh{{ else }}cargo{{ end }}'
-    binary: self-host
-    flags: [--package=self-host, --release, --locked]
+    tool: ./scripts/release-cargo.sh
+    binary: hatago
+    flags: [--package=hatago, --release, --locked]
     hooks:
       pre: ./scripts/release-s6.sh {{ .Target }}
     targets:
@@ -15,10 +15,10 @@ builds:
       - aarch64-unknown-linux-gnu
   - id: macos
     builder: rust
-    tool: '{{ if index .Env "SELF_HOST_PREBUILT_DIR" }}./scripts/release-cargo.sh{{ else }}cargo{{ end }}'
+    tool: ./scripts/release-cargo.sh
     command: build
-    binary: self-host
-    flags: [--package=self-host, --release, --locked]
+    binary: hatago
+    flags: [--package=hatago, --release, --locked]
     hooks:
       pre: ./scripts/release-s6.sh {{ .Target }}
     targets:
@@ -30,37 +30,52 @@ archives:
     formats: [tar.gz]
     # Keep the names consumed by install.sh, including the v prefix.
     name_template: "{{ .ProjectName }}_{{ if .IsSnapshot }}snapshot{{ else }}{{ .Tag }}{{ end }}_{{ .Target }}"
-    files:
+    files: &files
       - LICENSE
-      - src: target/{{ .Target }}/release/s6/bin/*
-        dst: s6/bin
-        strip_parent: true
-      - src: target/{{ .Target }}/release/s6/licenses/*
-        dst: s6/licenses
-        strip_parent: true
-      - src: target/{{ .Target }}/release/s6/versions.txt
+      - src: target/{{ .Target }}/release/s6
         dst: s6
-        strip_parent: true
   - id: macos
     ids: [macos]
     formats: [tar.gz]
     name_template: "{{ .ProjectName }}_{{ if .IsSnapshot }}snapshot{{ else }}{{ .Tag }}{{ end }}_{{ .Target }}"
+    files: *files
+  - id: legacy-x86_64-unknown-linux-gnu
+    meta: true
+    formats: [tar.gz]
+    name_template: "self-host_{{ if .IsSnapshot }}snapshot{{ else }}{{ .Tag }}{{ end }}_x86_64-unknown-linux-gnu"
     files:
       - LICENSE
-      - src: target/{{ .Target }}/release/s6/bin/*
-        dst: s6/bin
-        strip_parent: true
-      - src: target/{{ .Target }}/release/s6/licenses/*
-        dst: s6/licenses
-        strip_parent: true
-      - src: target/{{ .Target }}/release/s6/versions.txt
+      - src: target/x86_64-unknown-linux-gnu/release/hatago
+        dst: self-host
+      - src: target/x86_64-unknown-linux-gnu/release/s6
         dst: s6
-        strip_parent: true
+  - id: legacy-aarch64-unknown-linux-gnu
+    meta: true
+    formats: [tar.gz]
+    name_template: "self-host_{{ if .IsSnapshot }}snapshot{{ else }}{{ .Tag }}{{ end }}_aarch64-unknown-linux-gnu"
+    files:
+      - LICENSE
+      - src: target/aarch64-unknown-linux-gnu/release/hatago
+        dst: self-host
+      - src: target/aarch64-unknown-linux-gnu/release/s6
+        dst: s6
+  - id: legacy-aarch64-apple-darwin
+    meta: true
+    formats: [tar.gz]
+    name_template: "self-host_{{ if .IsSnapshot }}snapshot{{ else }}{{ .Tag }}{{ end }}_aarch64-apple-darwin"
+    files:
+      - LICENSE
+      - src: target/aarch64-apple-darwin/release/hatago
+        dst: self-host
+      - src: target/aarch64-apple-darwin/release/s6
+        dst: s6
 
 homebrew_casks:
   - name: self-host
     ids: [macos]
-    binaries: [self-host]
+    binaries: [hatago]
+    custom_block: |
+      binary "hatago", target: "self-host"
     homepage: https://github.com/momoi-labs/self-host
     description: Publish applications on your own LAN
     skip_upload: auto
@@ -76,7 +91,7 @@ homebrew_casks:
       post:
         install_steps: |
           on_macos do
-            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/self-host"]
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/hatago"]
           end
 
 aurs:
@@ -91,11 +106,12 @@ aurs:
     optdepends:
       - "docker: run Applications"
       - "docker-compose: run Compose Applications"
-    provides: [self-host]
+    provides: [self-host, hatago]
     conflicts: [self-host]
     package: |
-      install -Dm755 "self-host" "${pkgdir}/usr/bin/self-host"
-      install -Dm755 "self-host" "${pkgdir}/usr/libexec/self-host/native-source-build"
+      install -Dm755 "hatago" "${pkgdir}/usr/bin/hatago"
+      install -Dm755 "hatago" "${pkgdir}/usr/bin/self-host"
+      install -Dm755 "hatago" "${pkgdir}/usr/libexec/self-host/native-source-build"
       install -Dm644 "LICENSE" "${pkgdir}/usr/share/licenses/self-host-bin/LICENSE"
       install -d "${pkgdir}/usr/libexec/self-host/s6" "${pkgdir}/usr/share/licenses/self-host-bin/s6"
       install -m755 s6/bin/* "${pkgdir}/usr/libexec/self-host/s6/"
@@ -117,12 +133,16 @@ nfpms:
         dependencies: [libc6, libgcc-s1]
       rpm:
         dependencies: [glibc, libgcc]
-    provides: [self-host]
+    provides: [self-host, hatago]
     conflicts: [self-host]
     contents:
       - src: LICENSE
         dst: /usr/share/licenses/self-host-bin/LICENSE
-      - src: target/{{ .Target }}/release/self-host
+      - src: target/{{ .Target }}/release/hatago
+        dst: /usr/bin/self-host
+        file_info:
+          mode: 0755
+      - src: target/{{ .Target }}/release/hatago
         dst: /usr/libexec/self-host/native-source-build
         file_info:
           mode: 0755

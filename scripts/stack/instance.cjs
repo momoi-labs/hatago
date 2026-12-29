@@ -10,8 +10,8 @@ if (!/^[a-z0-9][a-z0-9-]{0,49}$/.test(id || '') || !dir || !path.isAbsolute(dir)
 }
 
 const home = dir + '/home'
-const data = dir + '/self-host'
-const bin = path.resolve('target/debug/self-host')
+const data = dir + '/hatago'
+const bin = fs.existsSync(dir + '/binary') ? fs.readFileSync(dir + '/binary', 'utf8').trim() : path.resolve('target/debug/hatago')
 const env = {
   HOME: home, PATH: path.dirname(bin), TMPDIR: dir, LANG: 'C.UTF-8',
   DOCKER_HOST: 'unix://' + dir + '/no-docker.sock'

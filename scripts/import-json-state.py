@@ -8,7 +8,7 @@ state/platform.db and refuses to start while platform.json is still there.
 Run it with the daemon stopped, after the new version has started once and
 created platform.db:
 
-    python3 scripts/import-json-state.py ~/.config/self-host/state
+    python3 scripts/import-json-state.py ~/.config/hatago/state
 
 Standard library only. The JSON files are moved to state/imported-<date>/,
 not deleted; that folder is the rollback.
@@ -98,7 +98,7 @@ def main(argv: list[str]) -> None:
     if not legacy.exists():
         fail(f"{legacy} does not exist; nothing to import")
     if not db_path.exists():
-        fail(f"{db_path} does not exist; start the new self-host once so it creates the database")
+        fail(f"{db_path} does not exist; start the new hatago once so it creates the database")
 
     lock_path = state / "platform.lock"
     lock = open(lock_path, "a+")

@@ -1,32 +1,14 @@
 #!/usr/bin/env bash
-#
-# Removes what install.sh left on a macOS Host, so the next install starts
-# from nothing. This is the cleanup between validation runs
-# (docs/macos-host.md), not a polite uninstaller: the Applications, their
-# volumes, the Platform CA and the bridged network for machines go with it.
-# What the Platform created is `self-host uninstall`'s to remove; this script
-# runs it, then removes what install.sh itself set up.
-#
-# The Colima VM survives by default. Rebuilding it costs minutes, nothing in
-# it belongs to the Platform, and the installer patches the profile it finds.
-#
-# Environment:
-#   INSTALL_DIR             where the binary went          (default /usr/local/bin)
-#   SELF_HOST_DELETE_VM     set to 1 to delete the Colima VM too
-#   SELF_HOST_FORCE         set to 1 to skip the confirmation
-#   SELF_HOST_DATA_DIR      the Platform's data directory  (default: the one
-#                           the installer gave the LaunchDaemon, or
-#                           ~/.config/self-host)
-#
 set -euo pipefail
 
-BINARY="self-host"
+BINARY="hatago"
+FORCE="${HATAGO_FORCE-${SELF_HOST_FORCE-}}"
+DELETE_VM="${HATAGO_DELETE_VM-${SELF_HOST_DELETE_VM-}}"
+REQUESTED_DIR="${HATAGO_DATA_DIR-${SELF_HOST_DATA_DIR-}}"
 WATCHDOG="self-host-colima"
 INSTALL_DIR="${INSTALL_DIR:-/usr/local/bin}"
 
 PLATFORM_LABEL="dev.momoi.self-host"
-COLIMA_LABEL="dev.momoi.self-host.colima"
-VMNET_LABEL="dev.momoi.self-host.vmnet"
 DAEMON_DIR="/Library/LaunchDaemons"
 
 SOCKET_VMNET_PREFIX="/opt/socket_vmnet"
@@ -48,6 +30,22 @@ done
 export PATH
 
 main() {
+	if [ "${1-}" = --help ]; then
+		cat <<'EOF'
+Usage: bash uninstall.sh
+
+Remove the macOS Host, including Applications, volumes, certificates and
+launchd configuration. The Colima VM survives by default.
+
+INSTALL_DIR           Executable directory (default /usr/local/bin)
+HATAGO_DATA_DIR       Override the installed Platform data directory
+HATAGO_FORCE          Set to 1 to skip confirmation
+HATAGO_DELETE_VM      Set to 1 to delete the Colima VM too
+
+Each HATAGO_* setting takes precedence over SELF_HOST_*, even when empty.
+EOF
+		return
+	fi
 	if [ "$(uname -s)" != "Darwin" ]; then
 		echo "this cleanup undoes the macOS bootstrap; nothing to do here." >&2
 		exit 1
@@ -55,11 +53,21 @@ main() {
 
 	# A data directory that was given goes to the uninstall as given, even at the
 	# default path: given, it holds the machines' disks too.
+	if [ ! -x "$INSTALL_DIR/hatago" ]; then BINARY=self-host; fi
+	PLATFORM_LABEL=$(installed_label "")
+	COLIMA_LABEL=$(installed_label .colima)
+	VMNET_LABEL=$(installed_label .vmnet)
+	NATIVE_LABEL=$(installed_label .native)
 	local given
 	given="$(data_dir)"
-	DATA_DIR="${given:-$HOME/.config/self-host}"
+	DATA_DIR="${given:-$HOME/.config/$BINARY}"
 	if [ -n "$given" ]; then
-		export SELF_HOST_DATA_DIR="$given"
+		export HATAGO_DATA_DIR="$given" SELF_HOST_DATA_DIR="$given"
+	else
+		unset HATAGO_DATA_DIR SELF_HOST_DATA_DIR
+		if [ "$BINARY" = hatago ]; then
+			DATA_DIR=$(default_data_dir)
+		fi
 	fi
 	confirm
 
@@ -67,7 +75,7 @@ main() {
 	# directory, so a run that stops halfway, for Full Disk Access say, can
 	# be run again and find it.
 	if [ -n "$given" ]; then
-		trap 'status=$?; [ "$status" -eq 0 ] || echo "Run this again with SELF_HOST_DATA_DIR=\"${DATA_DIR}\" to finish." >&2' EXIT
+		trap '[ "$?" -eq 0 ] || echo "Run this again with HATAGO_DATA_DIR=\"${DATA_DIR}\" to finish." >&2' EXIT
 	fi
 
 	# The daemon stops first. launchd would otherwise restart it between the
@@ -88,19 +96,46 @@ main() {
 	summary
 }
 
-# The data directory the Platform was given: SELF_HOST_DATA_DIR, or the one
-# the installer gave the LaunchDaemon, read before that plist goes. Empty
-# when it uses the default places.
+installed_label() {
+	local label="dev.momoi.hatago$1" legacy="dev.momoi.self-host$1"
+	if [ -f "$DAEMON_DIR/$label.plist" ]; then
+		if [ -f "$DAEMON_DIR/$legacy.plist" ]; then
+			echo "Both $label and $legacy exist. Resolve the duplicate services before uninstalling." >&2
+			exit 1
+		fi
+		echo "$label"
+	else
+		echo "$legacy"
+	fi
+}
+
+default_data_dir() {
+	local dir entry selected=""
+	for dir in "$HOME/.config/hatago" "$HOME/.config/self-host"; do
+		for entry in state/platform.db state/platform.json config.json dns.json certs; do
+			[ -e "$dir/$entry" ] || continue
+			if [ -n "$selected" ] && [ ! "$dir" -ef "$selected" ]; then
+				echo "Both $selected and $dir contain data. Select one with HATAGO_DATA_DIR." >&2
+				exit 1
+			fi
+			selected="$dir"
+			break
+		done
+	done
+	echo "${selected:-$HOME/.config/hatago}"
+}
+
 data_dir() {
-	local plist="$DAEMON_DIR/${PLATFORM_LABEL}.plist" found="${SELF_HOST_DATA_DIR:-}"
+	local plist="$DAEMON_DIR/${PLATFORM_LABEL}.plist" found="$REQUESTED_DIR"
 	if [ -z "$found" ] && [ -f "$plist" ]; then
-		found="$(/usr/libexec/PlistBuddy -c "Print :EnvironmentVariables:SELF_HOST_DATA_DIR" "$plist" 2>/dev/null || true)"
+		found="$(/usr/libexec/PlistBuddy -c "Print :EnvironmentVariables:HATAGO_DATA_DIR" "$plist" 2>/dev/null ||
+			/usr/libexec/PlistBuddy -c "Print :EnvironmentVariables:SELF_HOST_DATA_DIR" "$plist" 2>/dev/null || true)"
 	fi
 	echo "$found"
 }
 
 confirm() {
-	if [ "${SELF_HOST_FORCE:-}" = "1" ]; then
+	if [ "$FORCE" = "1" ]; then
 		return
 	fi
 
@@ -111,11 +146,11 @@ confirm() {
 	echo "  - every LaunchDaemon the installer wrote, so nothing starts at boot"
 	echo "  - the bridged network for machines: socket_vmnet in ${SOCKET_VMNET_PREFIX} and its socket"
 	echo "  - the native helper, supervisor and sudoers grant"
-	echo "  - ${INSTALL_DIR}/${BINARY}, ${INSTALL_DIR}/${WATCHDOG} and the logs"
-	if [ "${SELF_HOST_DELETE_VM:-}" = "1" ]; then
+	echo "  - hatago, self-host and ${WATCHDOG} in ${INSTALL_DIR} and the logs"
+	if [ "$DELETE_VM" = "1" ]; then
 		echo "  - the Colima VM and everything else inside it"
 	else
-		echo "The Colima VM stays. Set SELF_HOST_DELETE_VM=1 to remove it."
+		echo "The Colima VM stays. Set HATAGO_DELETE_VM=1 to remove it."
 	fi
 
 	local answer=""
@@ -126,7 +161,7 @@ confirm() {
 		printf "Continue? [y/N] "
 		read -r answer </dev/tty
 	else
-		echo "no terminal to confirm on; set SELF_HOST_FORCE=1 to proceed." >&2
+		echo "no terminal to confirm on; set HATAGO_FORCE=1 to proceed." >&2
 		exit 1
 	fi
 
@@ -186,14 +221,14 @@ remove_native() {
 	# The helper's records and supervision tree, and the data its accounts
 	# kept, all live here.
 	sudo rm -rf "/Library/Application Support/self-host"
-	remove_daemon dev.momoi.self-host.native
+	remove_daemon "$NATIVE_LABEL"
 	sudo rm -f /private/etc/sudoers.d/self-host-native "$helper"
 	sudo rm -rf /Library/PrivilegedHelperTools/dev.momoi.self-host.s6 \
 		/Library/PrivilegedHelperTools/dev.momoi.self-host.s6-licenses
 }
 
 delete_vm() {
-	if [ "${SELF_HOST_DELETE_VM:-}" != "1" ]; then
+	if [ "$DELETE_VM" != "1" ]; then
 		return
 	fi
 	if ! command -v colima >/dev/null 2>&1; then
@@ -225,7 +260,7 @@ remove_vmnet() {
 # The binary and the Colima watchdog the installer wrote beside it.
 remove_binary() {
 	local name
-	for name in "$BINARY" "$WATCHDOG"; do
+	for name in hatago self-host "$WATCHDOG"; do
 		[ -f "$INSTALL_DIR/$name" ] || continue
 		echo "removing ${INSTALL_DIR}/${name}..."
 		if [ -w "$INSTALL_DIR" ]; then
@@ -243,8 +278,8 @@ remove_logs() {
 summary() {
 	echo
 	echo "The Host is clean. What this did not touch:"
-	if [ "${SELF_HOST_DELETE_VM:-}" != "1" ]; then
-		echo "  - the Colima VM and its profile (SELF_HOST_DELETE_VM=1 removes them)"
+	if [ "$DELETE_VM" != "1" ]; then
+		echo "  - the Colima VM and its profile (HATAGO_DELETE_VM=1 removes them)"
 	fi
 	echo "  - Homebrew and the colima, docker and docker-compose packages"
 	echo "  - the CA on any Consumer that trusted it; remove it there too"

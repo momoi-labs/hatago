@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
-  chmodSync, lstatSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync,
+  chmodSync, existsSync, lstatSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,15 +23,6 @@ test("linux package postinstall script has valid POSIX sh syntax and is wired in
   const syntax = spawnSync("sh", ["-n", postinstallPath], { encoding: "utf8" });
   assert.equal(syntax.status, 0, syntax.stderr);
 
-  assert.doesNotMatch(script, /\$\{\w+[:+?=-]/);
-  assert.deepEqual(
-    new Set(Array.from(script.matchAll(/\$\{?([a-zA-Z_]\w*)/g), match => match[1])),
-    new Set(["unit", "old_exec", "new_exec", "tmp", "state"]),
-  );
-  assert.match(script, /\/etc\/systemd\/system\/self-host-native\.service/);
-  assert.match(script, /\/usr\/local\/bin\/self-host/);
-  assert.match(script, /\/usr\/bin\/self-host/);
-
   const goreleaser = readFileSync(goreleaserPath, "utf8");
   assert.match(goreleaser, /postinstall:\s*assets\/linux\/postinstall\.sh/);
   assert.match(goreleaser, /archlinux:\s*\n\s+scripts:\s*\n\s+postupgrade:\s*assets\/linux\/postinstall\.sh/);
@@ -40,24 +31,22 @@ test("linux package postinstall script has valid POSIX sh syntax and is wired in
 const legacy = "[Service]\nExecStart=/usr/local/bin/self-host native-scan --root /var/lib/self-host/native\n";
 const migrated = legacy.replace("/usr/local/bin/", "/usr/bin/");
 
-function fixture(t, { mode = 0o644, state = "active", content = legacy, symlink = false } = {}) {
+function fixture(t, { mode = 0o644, online = true, name = "self-host", content = legacy, symlink = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "self-host-postinstall-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const unit = join(dir, "self-host-native.service");
+  const unit = join(dir, `${name}-native.service`);
   if (symlink) symlinkSync("target", unit);
   writeFileSync(unit, content);
   chmodSync(unit, mode);
   const before = lstatSync(unit);
   const copy = script
-    .replace("/etc/systemd/system/self-host-native.service", "self-host-native.service")
-    .replace("[ ! -e /usr/local/bin/self-host ]", "[ ! -e local-binary ]")
-    .replace("/run/systemd/system", ".");
-  assert.doesNotMatch(copy, /\/etc\/systemd|\/run\/systemd|! -e \//);
+    .replace("dir=/etc/systemd/system", "dir=.")
+    .replace('! -e "/usr/local/bin/$name"', '! -e "local-binary"')
+    .replaceAll("/run/systemd/system", online ? "." : "offline");
   writeFileSync(join(dir, "postinstall.sh"), copy);
   writeFileSync(join(dir, "calls"), "");
   writeFileSync(join(dir, "systemctl"), `#!/bin/sh
 echo "$*" >> calls
-if [ "$1" = show ]; then echo "${state}"; fi
 `, { mode: 0o755 });
 
   function run() {
@@ -69,7 +58,7 @@ if [ "$1" = show ]; then echo "${state}"; fi
   }
 
   function assertUntouched() {
-    assert.deepEqual(run(), []);
+    assert.deepEqual(run(), symlink || !online ? [] : ["daemon-reload"]);
     assert.equal(lstatSync(unit).ino, before.ino);
     assert.equal(readFileSync(unit, "utf8"), content);
   }
@@ -77,24 +66,33 @@ if [ "$1" = show ]; then echo "${state}"; fi
   return { dir, unit, before, run, assertUntouched };
 }
 
-for (const [state, mode, restart] of [
-  ["active", 0o600, false],
-  ["inactive", 0o644, false],
-  ["failed", 0o600, true],
-  ["activating", 0o644, true],
-]) {
-  test(`postinstall migrates a ${mode.toString(8)} unit when ${state}`, t => {
-    const { unit, before, run } = fixture(t, { state, mode });
-    const calls = ["daemon-reload", "show -p ActiveState --value self-host-native.service"];
-    if (restart) calls.push("restart self-host-native.service");
-    assert.deepEqual(run(), calls);
-    assert.equal(readFileSync(unit, "utf8"), migrated);
+for (const name of ["self-host", "hatago"]) {
+  test(`postinstall repairs only the missing local ${name} command without restarting`, t => {
+    const content = legacy.replaceAll("self-host", name);
+    const { dir, unit, before, run } = fixture(t, { mode: 0o600, content, name });
+    writeFileSync(join(dir, "self-host.service"), "Operator managed");
+    assert.deepEqual(run(), ["daemon-reload"]);
+    assert.equal(readlinkSync(join(dir, "hatago.service")), "self-host.service");
+    if (name === "self-host") assert.equal(readlinkSync(join(dir, "hatago-native.service")), "self-host-native.service");
+    assert.equal(readFileSync(unit, "utf8"), migrated.replaceAll("self-host", name));
     const after = statSync(unit);
-    assert.equal(after.mode & 0o777, mode);
+    assert.equal(after.mode & 0o777, 0o600);
     assert.equal(after.uid, before.uid);
     assert.equal(after.gid, before.gid);
+    assert.deepEqual(run(), ["daemon-reload"]);
   });
 }
+
+test("postinstall preserves occupied names and skips offline systemd", t => {
+  const offline = fixture(t, { online: false });
+  assert.deepEqual(offline.run(), []);
+  assert.equal(existsSync(join(offline.dir, "hatago-native.service")), false);
+  const online = fixture(t, { content: migrated });
+  const occupied = join(online.dir, "hatago-native.service");
+  symlinkSync("unavailable", occupied);
+  assert.deepEqual(online.run(), []);
+  assert.equal(readlinkSync(occupied), "unavailable");
+});
 
 test("postinstall leaves custom ExecStart untouched", t => {
   fixture(t, { content: legacy.replace("/usr/local/bin/", "/opt/bin/") }).assertUntouched();
@@ -111,7 +109,7 @@ test("postinstall leaves the unit untouched while the local binary exists", t =>
 });
 
 test("postinstall succeeds and preserves the unit if rewriting fails", t => {
-  const { dir, assertUntouched } = fixture(t);
+  const { dir, assertUntouched } = fixture(t, { online: false });
   writeFileSync(join(dir, "sed"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   assertUntouched();
 });

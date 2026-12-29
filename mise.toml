@@ -15,8 +15,7 @@ run = "bash scripts/setup-local.sh"
 description = "Build the console, replace a running serve, and start the daemon"
 run = [
   "cd console && npm run build",
-  # The brackets keep pkill from matching this very command line.
-  "pkill -f '[s]elf-host serve' || true",
+  "pkill -f '^([^ ]*/)?debug/(hatago|self-host) serve( |$)' || true",
   "cargo run -- serve",
 ]
 
@@ -26,7 +25,11 @@ run = "bash scripts/deploy-snapshot.sh"
 tools = { zig = "0.13.0", "github:rust-cross/cargo-zigbuild" = "0.24.1" }
 
 [tasks."stack:build"]
-run = ["cd console && npm ci && npm run build", "cargo build --bin self-host"]
+run = [
+  "cd console && npm ci && npm run build",
+  "cargo build --bin hatago",
+  'realpath "${CARGO_TARGET_DIR:-target}/debug/hatago" > "$STACK_DIR/binary"',
+]
 
 [tasks."stack:serve"]
 run = "exec setpriv --pdeathsig TERM node scripts/stack/server.cjs serve"

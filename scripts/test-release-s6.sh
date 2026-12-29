@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Run only in a fresh Linux test container, as root, without system s6.
 set -euo pipefail
-[[ "${SELF_HOST_RELEASE_TEST:-}" = 1 && "$(id -u)" = 0 ]] || {
-  echo "Use SELF_HOST_RELEASE_TEST=1 in a disposable root container" >&2; exit 1;
+[[ "${HATAGO_RELEASE_TEST-${SELF_HOST_RELEASE_TEST-}}" = 1 && "$(id -u)" = 0 ]] || {
+  echo "Use HATAGO_RELEASE_TEST=1 in a disposable root container" >&2; exit 1;
 }
 bundle="${1:?Pass the built s6 bundle}"
 installer="${2:?Pass install.sh}"
@@ -24,17 +24,18 @@ trap cleanup EXIT
 # installs the release itself, including ownership, modes and license notices.
 mkdir -p "$work/download" "$work/stubs"
 cp -R "$bundle" "$work/download/s6"
-printf '#!/bin/sh\nexit 0\n' > "$work/download/self-host"
-chmod 755 "$work/download/self-host"
-tar czf "$work/release.tar.gz" -C "$work/download" self-host s6
-export SELF_HOST_TEST_ARCHIVE="$work/release.tar.gz"
+printf '#!/bin/sh\nexit 0\n' > "$work/download/hatago"
+chmod 755 "$work/download/hatago"
+tar czf "$work/release.tar.gz" -C "$work/download" hatago s6
+export HATAGO_TEST_ARCHIVE="$work/release.tar.gz"
 cat > "$work/stubs/curl" <<'EOF'
 #!/bin/sh
-while [ "$#" -gt 0 ]; do
-  if [ "$1" = -o ]; then cp "$SELF_HOST_TEST_ARCHIVE" "$2"; exit; fi
-  shift
-done
-exit 1
+archive="${HATAGO_TEST_ARCHIVE-${SELF_HOST_TEST_ARCHIVE-}}"
+case "$2" in
+  */checksums.txt) sha256sum "$archive" | awk '{print $1 "  hatago_v0.0.0_x86_64-unknown-linux-gnu.tar.gz"}' > "$4" ;;
+  */hatago_v0.0.0_x86_64-unknown-linux-gnu.tar.gz) cp "$archive" "$4" ;;
+  *) exit 1 ;;
+esac
 EOF
 printf '#!/bin/sh\nexec "$@"\n' > "$work/stubs/sudo"
 printf '#!/bin/sh\nexit 0\n' > "$work/stubs/setcap"
@@ -42,14 +43,15 @@ chmod 755 "$work/stubs/"*
 
 # A partial download must not replace any installed files.
 mv "$work/download/s6/bin/s6-ftrigrd" "$work/s6-ftrigrd"
-tar czf "$work/incomplete.tar.gz" -C "$work/download" self-host s6
-if PATH="$work/stubs:$PATH" SELF_HOST_TEST_ARCHIVE="$work/incomplete.tar.gz" \
-  SELF_HOST_BINARY_ONLY=1 bash "$installer" v0.0.0 > "$work/rejected.log" 2>&1; then
+tar czf "$work/incomplete.tar.gz" -C "$work/download" hatago s6
+if PATH="$work/stubs:$PATH" HATAGO_TEST_ARCHIVE="$work/incomplete.tar.gz" \
+  HATAGO_BINARY_ONLY=1 bash "$installer" v0.0.0 > "$work/rejected.log" 2>&1; then
   echo "Installer accepted an incomplete bundle" >&2; exit 1
 fi
-[[ ! -e /usr/libexec/self-host/s6 && ! -e /usr/local/bin/self-host ]]
-PATH="$work/stubs:$PATH" SELF_HOST_BINARY_ONLY=1 bash "$installer" v0.0.0
-cmp "$work/download/self-host" /usr/libexec/self-host/native-source-build
+[[ ! -e /usr/libexec/self-host/s6 && ! -e /usr/local/bin/hatago && ! -e /usr/local/bin/self-host ]]
+PATH="$work/stubs:$PATH" HATAGO_BINARY_ONLY=1 bash "$installer" v0.0.0
+cmp /usr/local/bin/hatago /usr/local/bin/self-host
+cmp "$work/download/hatago" /usr/libexec/self-host/native-source-build
 [[ "$(stat -c %u:%g:%a /usr/libexec/self-host/native-source-build)" = 0:0:755 ]]
 for path in /usr/libexec/self-host/s6/*; do
   [[ "$(stat -c %u:%g:%a "$path")" = 0:0:755 ]]

@@ -30,7 +30,7 @@ class Tests(unittest.TestCase):
             os.utime(path, (100, 100))
 
     def pack(self, profile="debug", target=""):
-        path = Path("build") / target / profile / "deps/libself_host-123.rlib"
+        path = Path("build") / target / profile / "deps/libhatago-123.rlib"
         path.parent.mkdir(parents=True)
         path.write_bytes(b"artifact")
         os.utime(path, (200, 200))
@@ -76,8 +76,8 @@ class Tests(unittest.TestCase):
 
     def check_package_layout(self, profile, target):
         root = Path("build") / target / profile / "build"
-        paths = [root / "self-host/abc/out/main.o",
-                 root / "self-host-console-assets/def/out/assets.bin"]
+        paths = [root / "hatago/abc/out/main.o",
+                 root / "hatago-console-assets/def/out/assets.bin"]
         for path in paths:
             path.parent.mkdir(parents=True)
             path.write_text(path.name)
