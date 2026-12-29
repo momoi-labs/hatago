@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Installs only the native runtime on an otherwise unused, disposable Mac.
 set -euo pipefail
-[[ "${SELF_HOST_NATIVE_TEST:-}" = 1 && "$(uname -sm)" = "Darwin arm64" && "$(id -u)" != 0 ]] || {
-  echo "Run as the Operator with SELF_HOST_NATIVE_TEST=1 on a disposable Apple Silicon Mac" >&2; exit 1;
+[[ "${HATAGO_NATIVE_TEST-${SELF_HOST_NATIVE_TEST-}}" = 1 && "$(uname -sm)" = "Darwin arm64" && "$(id -u)" != 0 ]] || {
+  echo "Run as the Operator with HATAGO_NATIVE_TEST=1 on a disposable Apple Silicon Mac" >&2; exit 1;
 }
-binary="${1:?Pass the built self-host binary}"
+binary="${1:?Pass the built hatago binary}"
 bundle="${2:?Pass its production-prefix s6 bundle}"
 repository=$(cd "$(dirname "$0")/.." && pwd)
 native_root="/Library/Application Support/self-host"
@@ -14,7 +14,7 @@ for path in "$native_root" "$helper" "$helper.s6" "$helper.s6-licenses" "/Librar
   if [[ -e "$path" || -L "$path" ]]; then echo "Refusing to overwrite existing Host path: $path" >&2; exit 1; fi
 done
 work=$(mktemp -d)
-cp "$binary" "$work/self-host"
+cp "$binary" "$work/hatago"
 cp -R "$bundle" "$work/s6"
 # Read function definitions without running downloads, Docker, DNS or VM setup.
 sed '$d' "$repository/install.sh" > "$work/install-lib.sh"

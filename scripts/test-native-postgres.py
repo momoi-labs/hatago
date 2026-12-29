@@ -2,7 +2,7 @@
 """Exercise P2 and N4 on a disposable Linux Host with the real daemon.
 
 Run as root with postgresql-client, Python 3, Docker and native supervision.
-SELF_HOST_TEST_URL and SELF_HOST_TEST_KEY identify the loopback fixture API.
+HATAGO_TEST_URL and HATAGO_TEST_KEY identify the loopback fixture API.
 The request/task/connection helpers follow test-managed-postgres.py. Failures
 retain synthetic fixtures for diagnosis. Successful runs remove only their
 own Applications, database volume and native home. Never use production.
@@ -20,8 +20,10 @@ import urllib.parse
 import urllib.request
 import uuid
 
-BASE = os.environ["SELF_HOST_TEST_URL"].rstrip("/")
-KEY = os.environ["SELF_HOST_TEST_KEY"]
+from fixture_env import fixture_env
+
+BASE = fixture_env("URL").rstrip("/")
+KEY = fixture_env("KEY")
 assert urllib.parse.urlsplit(BASE).hostname in {"127.0.0.1", "localhost", "::1"}, "Use the disposable Host's loopback API"
 assert os.geteuid() == 0 and Path("/usr/bin/psql").is_file(), "Run as root on the disposable Host after installing postgresql-client"
 PREFIX = "native-pg-test-" + uuid.uuid4().hex[:8]

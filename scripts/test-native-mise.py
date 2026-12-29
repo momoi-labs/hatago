@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Exercise native mise recipes on a disposable Linux Host with the real daemon.
 
-Run as root with Python 3, curl and native supervision. SELF_HOST_TEST_URL must
-be the isolated loopback API; SELF_HOST_TEST_KEY holds its key. The daemon uses
+Run as root with Python 3, curl and native supervision. HATAGO_TEST_URL must
+be the isolated loopback API; HATAGO_TEST_KEY holds its key. The daemon uses
 the official mise installer and downloads Node 22 and 24. If supervision uses
-a fixture path, set SELF_HOST_TEST_NATIVE_ROOT to read its protected setup log.
+a fixture path, set HATAGO_TEST_NATIVE_ROOT to read its protected setup log.
 
 Successful runs remove only their own Applications and homes. Failures retain
 synthetic fixtures for diagnosis. Never run against a production daemon.
@@ -24,13 +24,18 @@ import urllib.parse
 import urllib.request
 import uuid
 
-BASE = os.environ["SELF_HOST_TEST_URL"].rstrip("/")
-KEY = os.environ["SELF_HOST_TEST_KEY"]
+from fixture_env import fixture_env
+
+BASE = fixture_env("URL").rstrip("/")
+KEY = fixture_env("KEY")
 ADDRESS = urllib.parse.urlsplit(BASE)
 assert ADDRESS.scheme in {"http", "https"} and ADDRESS.hostname in {"127.0.0.1", "localhost", "::1"}, "Use the disposable Host's loopback API"
 assert not ADDRESS.username and not ADDRESS.password and not ADDRESS.path and not ADDRESS.query and not ADDRESS.fragment, "Use an API origin without credentials or a path"
 assert sys.platform == "linux" and os.geteuid() == 0, "Run as root on a disposable Linux Host"
-NATIVE_ROOT = Path(os.environ.get("SELF_HOST_TEST_NATIVE_ROOT", "/var/lib/self-host/native"))
+DEFAULT_ROOT = "/var/lib/hatago/native"
+if Path("/var/lib/self-host/native").is_dir() and not Path(DEFAULT_ROOT).exists():
+    DEFAULT_ROOT = "/var/lib/self-host/native"
+NATIVE_ROOT = Path(fixture_env("NATIVE_ROOT", DEFAULT_ROOT))
 assert NATIVE_ROOT.is_absolute(), "The fixture supervision root must be absolute"
 PREFIX = "native-mise-test-" + uuid.uuid4().hex[:8]
 SECRET = "synthetic-setup-secret-" + uuid.uuid4().hex

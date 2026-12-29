@@ -125,7 +125,7 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
         run: |
-          files=(self-host s6)
+          files=(hatago s6)
           tar czf "$TARGET.tar.gz" -C "target/$TARGET/release" "${files[@]}"
 
       - uses: actions/upload-artifact@v6
@@ -176,6 +176,9 @@ jobs:
       # imports the matrix artifacts, so this job needs no Zig or compilation.
       - uses: ./.github/actions/rust-toolchain
 
+      - name: Select release artifacts
+        run: echo "HATAGO_PREBUILT_DIR=${HATAGO_PREBUILT_DIR-${SELF_HOST_PREBUILT_DIR-$GITHUB_WORKSPACE/prebuilt}}" >> "$GITHUB_ENV"
+
       - uses: goreleaser/goreleaser-action@v7
         if: needs.plan.outputs.partial != 'true'
         with:
@@ -184,18 +187,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-          SELF_HOST_PREBUILT_DIR: ${{ github.workspace }}/prebuilt
 
       - name: Pack partial snapshot
         if: needs.plan.outputs.partial == 'true'
-        run: |
-          mkdir dist
-          for dir in prebuilt/*/; do
-            target=$(basename "$dir")
-            tar czf "dist/self-host_snapshot_$target.tar.gz" LICENSE \
-              -C "$dir" self-host s6/bin s6/licenses s6/versions.txt
-          done
-          (cd dist && sha256sum -- *.tar.gz > checksums.txt)
+        run: bash scripts/release-snapshot.sh
 
       - name: Replace the moving snapshot
         if: env.VERSION == 'snapshot'

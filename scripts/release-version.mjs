@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 
 const [command, expectedVersion] = process.argv.slice(2);
-const { version } = JSON.parse(readFileSync("package.json", "utf8"));
+const { name, version } = JSON.parse(readFileSync("package.json", "utf8"));
+assert.equal(name, "hatago", "Unexpected root package");
 assert.match(version, /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/, "Invalid release version");
 
 const manifests = [
-  ["Cargo.toml", /(\[package\][\s\S]*?\nversion = ")([^"]+)(")/],
-  ["Cargo.lock", /(\[\[package\]\]\nname = "self-host"\nversion = ")([^"]+)(")/],
+  ["Cargo.toml", /(\[package\]\nname = "hatago"[\s\S]*?\nversion = ")([^"]+)(")/],
+  ["Cargo.lock", /(\[\[package\]\]\nname = "hatago"\nversion = ")([^"]+)(")/],
 ];
 
 if (command === "sync" || command === "check") {
@@ -16,7 +17,7 @@ if (command === "sync" || command === "check") {
   const files = manifests.map(([path, pattern]) => {
     const contents = readFileSync(path, "utf8");
     const match = contents.match(pattern);
-    assert.ok(match, `Cannot find the self-host version in ${path}`);
+    assert.ok(match, `Cannot find the hatago version in ${path}`);
     if (command === "check") assert.equal(match[2], version, `${path} version differs`);
     return [path, contents.replace(pattern, `$1${version}$3`)];
   });

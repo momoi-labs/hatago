@@ -33,8 +33,8 @@ async function serve() {
   const child = spawn('/usr/bin/setpriv', ['--pdeathsig', 'TERM', bin, 'serve', '-D', data, '--no-dns'], {
     stdio: 'ignore',
     env: {
-      ...env, SELF_HOST_LISTEN: '127.0.0.1:' + api, SELF_HOST_PROXY_BIND_IP: '127.0.0.1',
-      SELF_HOST_PROXY_HTTP_PORT: http, SELF_HOST_PROXY_HTTPS_PORT: https, SELF_HOST_CONSOLE_ORIGIN: origin
+      ...env, HATAGO_LISTEN: '127.0.0.1:' + api, HATAGO_PROXY_BIND_IP: '127.0.0.1',
+      HATAGO_PROXY_HTTP_PORT: http, HATAGO_PROXY_HTTPS_PORT: https, HATAGO_CONSOLE_ORIGIN: origin
     }
   })
   const stopped = once(child, 'exit')
@@ -43,7 +43,7 @@ async function serve() {
   process.on('SIGINT', stop)
   try {
     for (let i = 0; i < 150; i++) {
-      if (child.exitCode !== null || child.signalCode) throw new Error('Self-Host stopped during startup')
+      if (child.exitCode !== null || child.signalCode) throw new Error('Hatago stopped during startup')
       try {
         execFileSync('curl', ['-q', '-fsS', '--noproxy', '*', '--max-time', '1',
           '--cacert', data + '/certs/ca.pem', '--resolve', host + ':' + https + ':127.0.0.1',
@@ -56,10 +56,10 @@ async function serve() {
       fs.writeFileSync(dir + '/url.tmp', origin + '\n')
       fs.renameSync(dir + '/url.tmp', dir + '/url')
       const [code, signal] = await stopped
-      if (code !== 0 && signal !== 'SIGTERM') throw new Error('Self-Host stopped unexpectedly')
+      if (code !== 0 && signal !== 'SIGTERM') throw new Error('Hatago stopped unexpectedly')
       return
     }
-    throw new Error('Timed out waiting for the Self-Host console')
+    throw new Error('Timed out waiting for the Hatago console')
   } finally {
     stop()
     await stopped

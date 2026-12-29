@@ -31,8 +31,8 @@ jobs:
         id: changesets
         with:
           version: npm run version:packages
-          title: "chore: release self-host"
-          commit: "chore: release self-host"
+          title: "chore: release hatago"
+          commit: "chore: release hatago"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

@@ -35,7 +35,7 @@ def check(bundle):
         except ProcessLookupError:
             return True
 
-    with tempfile.TemporaryDirectory(prefix="self-host-s6-test-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="hatago-s6-test-") as temporary:
         root = Path(temporary)
         scan = root / "scan"
         service = scan / "app"

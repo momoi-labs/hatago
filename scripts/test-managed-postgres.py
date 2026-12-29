@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 """Exercise P2 against a disposable Linux Host. Never use a production daemon.
 
-SELF_HOST_TEST_URL points to the isolated API. SELF_HOST_TEST_KEY holds its key.
+HATAGO_TEST_URL points to the isolated API. HATAGO_TEST_KEY holds its key.
 Only records/containers/volumes created by this run are removed. A failed run
 retains its fixtures for diagnosis and prints their synthetic names.
 """
 
 import json
-import os
 import subprocess
 import time
 import urllib.error
@@ -15,8 +14,10 @@ import urllib.parse
 import urllib.request
 import uuid
 
-BASE = os.environ["SELF_HOST_TEST_URL"].rstrip("/")
-KEY = os.environ["SELF_HOST_TEST_KEY"]
+from fixture_env import fixture_env
+
+BASE = fixture_env("URL").rstrip("/")
+KEY = fixture_env("KEY")
 MAJOR = 18
 assert urllib.parse.urlsplit(BASE).hostname in {"127.0.0.1", "localhost", "::1"}, "Use the disposable Host's loopback API"
 PREFIX = "pg-test-" + uuid.uuid4().hex[:8]

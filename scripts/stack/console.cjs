@@ -7,7 +7,7 @@ const action = process.argv[2]
 check(process.env.STACK_HOME === home, 'Wrong Stack home')
 const origin = fs.readFileSync(dir + '/url', 'utf8').trim()
 const api = fs.readFileSync(data + '/api', 'utf8')
-const config = home + '/.config/self-host/config.json'
+const config = home + '/.config/hatago/config.json'
 
 function check(ok, message) {
   if (!ok) throw new Error(message)
@@ -16,7 +16,7 @@ function check(ok, message) {
 function apps() {
   check((fs.statSync(config).mode & 0o777) === 0o600, 'CLI config must be private')
   check(JSON.parse(fs.readFileSync(config)).api_base_url === api, 'Wrong CLI instance')
-  const output = execFileSync('self-host', ['apps', 'list'], { env, stdio: ['ignore', 'pipe', 'ignore'] })
+  const output = execFileSync('hatago', ['apps', 'list'], { env, stdio: ['ignore', 'pipe', 'ignore'] })
   process.stdout.write(output)
 }
 
@@ -74,13 +74,13 @@ async function main() {
       const result = await created.json()
       check(result.kind === 'human' && result.authorized_by.passkey === account.passkeys[0].id,
         'Person key was not authorized by this passkey')
-      fs.mkdirSync(home + '/.config/self-host', { recursive: true })
+      fs.mkdirSync(home + '/.config/hatago', { recursive: true })
       fs.writeFileSync(config, JSON.stringify({ api_base_url: api, api_key: '' }), { mode: 0o600 })
       execFileSync(bin, ['account', 'use-key'], {
         env, input: result.key + '\n', stdio: ['pipe', 'ignore', 'ignore']
       })
       apps()
-      fs.writeFileSync(dir + '/cli.env', 'PATH=' + env.PATH + ':/usr/bin\nSTACK_CLI_FIRST=["self-host","apps","list"]\n')
+      fs.writeFileSync(dir + '/cli.env', 'PATH=' + env.PATH + ':/usr/bin\nSTACK_CLI_FIRST=["hatago","apps","list"]\n')
       await save(page, { url: origin + '/console/', caFile })
     } else {
       console.log('Saved Operator session authenticated')
@@ -93,6 +93,6 @@ async function main() {
 
 main().catch(error => {
   const reason = error instanceof SyntaxError ? 'Invalid JSON' : error.message.split('\n')[0]
-  console.error('Self-Host ' + action + ' failed:', reason)
+  console.error('Hatago ' + action + ' failed:', reason)
   process.exit(1)
 })

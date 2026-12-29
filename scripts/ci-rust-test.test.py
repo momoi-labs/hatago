@@ -17,27 +17,27 @@ class Tests(unittest.TestCase):
 
     def test_verifies_normal_and_test_targets_separately(self):
         packages = {"root": {"targets": [
-            {"kind": ["lib"], "name": "self_host", "test": True},
-            {"kind": ["bin"], "name": "self-host", "test": True},
+            {"kind": ["lib"], "name": "hatago", "test": True},
+            {"kind": ["bin"], "name": "hatago", "test": True},
             {"kind": ["test"], "name": "cli_tls", "test": True},
             {"kind": ["example"], "name": "native_reboot", "test": False},
         ]}}
         self.assertEqual(ci.expected_targets(packages), {
-            ("root", "self_host", "lib", False),
-            ("root", "self_host", "lib", True),
-            ("root", "self-host", "bin", False),
-            ("root", "self-host", "bin", True),
+            ("root", "hatago", "lib", False),
+            ("root", "hatago", "lib", True),
+            ("root", "hatago", "bin", False),
+            ("root", "hatago", "bin", True),
             ("root", "cli_tls", "test", True),
             ("root", "native_reboot", "example", False),
         })
 
     def test_only_integration_tests_wait_for_the_binary(self):
-        package = {"name": "self-host", "version": "1.0.0", "manifest_path": "Cargo.toml",
-                   "targets": [{"kind": ["bin"], "name": "self-host"}]}
+        package = {"name": "hatago", "version": "1.0.0", "manifest_path": "Cargo.toml",
+                   "targets": [{"kind": ["bin"], "name": "hatago"}]}
         self.assertIsNotNone(ci.test_environment(package, {}, "lib"))
         self.assertIsNone(ci.test_environment(package, {}, "test"))
-        env = ci.test_environment(package, {"self-host": "target/debug/self-host"}, "test")
-        self.assertEqual(env["CARGO_BIN_EXE_self-host"], "target/debug/self-host")
+        env = ci.test_environment(package, {"hatago": "target/debug/hatago"}, "test")
+        self.assertEqual(env["CARGO_BIN_EXE_hatago"], "target/debug/hatago")
 
 
 if __name__ == "__main__":

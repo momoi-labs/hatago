@@ -49,7 +49,7 @@ def keys(profile, target):
 def key(profile, target):
     lock, content = keys(profile, target)
     temp = os.environ.get("RUNNER_TEMP") or os.environ["TMPDIR"]
-    cache = Path(temp) / f"self-host-ws-{profile}-{target or 'host'}"
+    cache = Path(temp) / f"hatago-ws-{profile}-{target or 'host'}"
     if "GITHUB_ENV" in os.environ:
         with open(os.environ["GITHUB_ENV"], "a") as output:
             print(f"WS_CACHE_DIR={cache}", file=output)
@@ -69,13 +69,13 @@ def stage(src, dst):
 
 
 def artifacts(root, profile):
-    names = {"self_host", "self_host_console_assets"}
+    names = {"hatago", "hatago_console_assets"}
     if profile == "debug":
         names.update(p.stem.replace("-", "_") for p in Path("tests").glob("*.rs"))
         yield from (root / "examples").glob("*")
-    for package in ("self-host", "self-host-console-assets"):
+    for package in ("hatago", "hatago-console-assets"):
         yield from (root / "build" / package).rglob("*")
-    for folder in (root / ".fingerprint").glob("self-host-*"):
+    for folder in (root / ".fingerprint").glob("hatago-*"):
         yield from folder.glob("*")
     for path in (root / "deps").glob("*"):
         name = path.name.split("-", 1)[0]

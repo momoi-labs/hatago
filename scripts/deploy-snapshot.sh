@@ -8,7 +8,7 @@ Usage: mise run deploy-snapshot SERVER [--stage | --rollback]
 Builds this checkout for SERVER, a Rex host label. The target follows the
 server: its OS, CPU and, on Linux, its glibc version. The binary goes over
 with Rex and is installed the way install.sh does. The service restarts,
-and when /console does not answer the previous binary goes back.
+and when /health does not answer the previous binary goes back.
 
   --stage     build, copy and run --version on SERVER, without installing
   --rollback  put back the binary from before the last push
@@ -37,30 +37,25 @@ trap 'rm -rf "$work"' EXIT
 remote() {
 	local label="$1" script="$2"
 	cat > "$work/$label.sh" <<EOF
-exec > /tmp/$label.log 2>&1
+exec > /root/$label.log 2>&1
 set -euo pipefail
 $script
 echo "__ok__"
 EOF
-	rex -S "$host" cp "$work/$label.sh" ":/tmp/$label.sh" >/dev/null
-	rex -S "$host" run --wait --focus=false --label "$label" -- bash "/tmp/$label.sh" >/dev/null 2>&1 || true
-	rex -S "$host" cp ":/tmp/$label.log" "$work/$label.log" >/dev/null
+	rex -S "$host" cp "$work/$label.sh" ":/root/$label.sh" >/dev/null
+	rex -S "$host" run --wait --focus=false --label "$label" -- bash "/root/$label.sh" >/dev/null 2>&1 || true
+	rex -S "$host" cp ":/root/$label.log" "$work/$label.log" >/dev/null
 	grep -vx "__ok__" "$work/$label.log" || true
 	grep -qx "__ok__" "$work/$label.log"
 }
 
-restore='
-install -m 755 /root/self-host.prev /usr/bin/self-host
-[ ! -e /usr/local/bin/self-host ] || install -m 755 /root/self-host.prev /usr/local/bin/self-host
-install -m 755 -o root -g root /root/self-host.prev /usr/libexec/self-host/native-source-build
-setcap cap_net_bind_service=+ep /usr/bin/self-host
-systemctl restart self-host.service'
+deploy() {
+	remote "hatago-$mode" "(set -- $mode
+$(cat scripts/deploy-snapshot-host.sh))"
+}
 
 if [ "$mode" = rollback ]; then
-	remote sh-rollback "$restore
-sleep 3
-systemctl is-active self-host.service
-/usr/bin/self-host --version"
+	deploy
 	exit
 fi
 
@@ -99,34 +94,17 @@ echo "building console..."
 
 echo "building $target.$glibc..."
 cargo zigbuild --release --locked --target "$target.$glibc" --quiet
-binary="target/$target/release/self-host"
+binary="${CARGO_TARGET_DIR:-target}/$target/release/hatago"
 revision=$(git rev-parse --short HEAD)$(git diff --quiet HEAD || echo "-dirty")
 
 echo "copying $revision to $host..."
-rex -S "$host" cp "$binary" ":/tmp/self-host.next" >/dev/null
+rex -S "$host" cp "$binary" ":/root/hatago.next" >/dev/null
 
 remote sh-stage "
-chmod 755 /tmp/self-host.next
-/tmp/self-host.next --version
-echo '$revision' > /tmp/self-host.next.rev"
+chmod 755 /root/hatago.next
+/root/hatago.next --version
+echo '$revision' > /root/hatago.next.rev"
 
 [ "$mode" = stage ] && exit
 
-remote sh-push "
-cp -p /usr/bin/self-host /root/self-host.prev
-install -m 755 /tmp/self-host.next /usr/bin/self-host
-[ ! -e /usr/local/bin/self-host ] || install -m 755 /tmp/self-host.next /usr/local/bin/self-host
-install -m 755 -o root -g root /tmp/self-host.next /usr/libexec/self-host/native-source-build
-setcap cap_net_bind_service=+ep /usr/bin/self-host
-systemctl restart self-host.service
-for i in \$(seq 30); do
-	if curl -fs -o /dev/null http://127.0.0.1:3721/console; then
-		echo \"healthy, \$(cat /tmp/self-host.next.rev)\"
-		echo __ok__
-		exit 0
-	fi
-	sleep 1
-done
-echo 'health check failed, rolling back'
-$restore
-exit 1"
+deploy

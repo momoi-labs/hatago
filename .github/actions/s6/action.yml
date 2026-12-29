@@ -7,11 +7,17 @@ inputs:
 runs:
   using: composite
   steps:
+    - id: prefix
+      shell: bash
+      run: |
+        prefix="${HATAGO_S6_PREFIX-${SELF_HOST_S6_PREFIX-}}"
+        if [[ "$RUNNER_OS" == Linux ]]; then prefix=/usr/libexec/self-host/s6; fi
+        echo "path=${prefix:-/Library/PrivilegedHelperTools/dev.momoi.self-host.s6}" >> "$GITHUB_OUTPUT"
     - id: bundle
       uses: actions/cache@v4
       with:
         path: target/${{ inputs.target }}/release/s6
-        key: s6-v1-${{ inputs.target }}-${{ env.SELF_HOST_S6_PREFIX || (runner.os == 'Linux' && '/usr/libexec/self-host/s6' || '/Library/PrivilegedHelperTools/dev.momoi.self-host.s6') }}-${{ hashFiles('scripts/release-s6.sh', 'scripts/patches/**', 'assets/source-build-guard.c') }}
+        key: s6-v1-${{ inputs.target }}-${{ steps.prefix.outputs.path }}-${{ hashFiles('scripts/release-s6.sh', 'scripts/patches/**', 'assets/source-build-guard.c') }}
     - id: zig
       if: runner.os == 'Linux' && steps.bundle.outputs.cache-hit != 'true'
       uses: actions/cache@v4

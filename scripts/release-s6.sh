@@ -11,7 +11,7 @@ case "$target" in
 esac
 
 # Publishing imports an already-built bundle through release-cargo.sh.
-if [[ -n "${SELF_HOST_PREBUILT_DIR:-}" ]]; then
+if [[ -n "${HATAGO_PREBUILT_DIR-${SELF_HOST_PREBUILT_DIR-}}" ]]; then
   exit 0
 fi
 
@@ -28,8 +28,9 @@ skalibs_version=2.15.1.0
 s6_commit=23d265243887dd549f6806f985a07473a22120dc
 skalibs_commit=4f42e46eff746603a0762c0299cc63d9c7004bcf
 tools=(s6-svscan s6-supervise s6-svscanctl s6-svc s6-svwait s6-svok s6-svstat s6-log s6-setlock s6-ftrigrd)
-output="$PWD/target/$target/release/s6"
-work=$(mktemp -d "${TMPDIR:-/tmp}/self-host-s6.XXXXXX")
+jobs="${HATAGO_BUILD_JOBS-${SELF_HOST_BUILD_JOBS-}}"
+output="${CARGO_TARGET_DIR:-$PWD/target}/$target/release/s6"
+work=$(mktemp -d "${TMPDIR:-/tmp}/hatago-s6.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
 fetch() {
@@ -67,7 +68,8 @@ else
   export MACOSX_DEPLOYMENT_TARGET=13.0
   CFLAGS="$CFLAGS -Werror=unguarded-availability-new"
   make_tools=(AR=ar RANLIB=ranlib)
-  prefix="${SELF_HOST_S6_PREFIX:-/Library/PrivilegedHelperTools/dev.momoi.self-host.s6}"
+  prefix="${HATAGO_S6_PREFIX-${SELF_HOST_S6_PREFIX-}}"
+  prefix="${prefix:-/Library/PrivilegedHelperTools/dev.momoi.self-host.s6}"
   # select readability does not mean POLLHUP. The pinned skalibs version
   # otherwise makes s6-svscan fail on every macOS shutdown.
   (cd "$work/skalibs-$skalibs_version" && patch -p1 < "$repository/scripts/patches/skalibs-darwin-select.patch")
@@ -75,7 +77,7 @@ fi
 (
   cd "$work/skalibs-$skalibs_version"
   ./configure "${configure_skalibs[@]}" --prefix="$work/deps"
-  make -j"${SELF_HOST_BUILD_JOBS:-2}" "${make_tools[@]}"
+  make -j"${jobs:-2}" "${make_tools[@]}"
   make install "${make_tools[@]}"
 )
 (
@@ -84,7 +86,7 @@ fi
     --enable-absolute-paths --bindir="$prefix" --libexecdir="$prefix" \
     --with-sysdeps="$work/deps/lib/skalibs/sysdeps" \
     --with-include="$work/deps/include" --with-lib="$work/deps/lib"
-  make -j"${SELF_HOST_BUILD_JOBS:-2}" "${make_tools[@]}" "${tools[@]}"
+  make -j"${jobs:-2}" "${make_tools[@]}" "${tools[@]}"
 )
 
 mkdir -p "$work/bundle/bin" "$work/bundle/licenses"

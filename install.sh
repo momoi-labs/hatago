@@ -1,55 +1,29 @@
 #!/usr/bin/env bash
-#
-# Installs self-host. On macOS it also prepares the Host to run the Platform
-# unattended: a Docker runtime, Compose, the Platform Infra, a bridged network
-# for Virtual machines, and launchd LaunchDaemons so everything returns after
-# a reboot without anyone logging in (ADR-0013). See docs/macos-host.md for
-# what this expects of the Mac.
-#
-# Environment:
-#   INSTALL_DIR              where the binary goes            (default /usr/local/bin)
-#   SELF_HOST_DNS            DNS suffix for Hostnames         (default home.lan)
-#   SELF_HOST_IP             LAN address of this Host         (default detected)
-#   SELF_HOST_RUNTIME        colima | existing                (default: existing if
-#                            `docker info` already works, colima otherwise)
-#   SELF_HOST_COLIMA_CPU     CPUs for the Colima VM           (default 4)
-#   SELF_HOST_COLIMA_MEMORY  GiB of memory for the Colima VM  (default 6)
-#   SELF_HOST_NATIVE         set to 1 to install Linux s6 boot supervision
-#   SELF_HOST_BINARY_ONLY    set to 1 to install binaries without Host setup
-#   SELF_HOST_DATA_DIR       where the Platform keeps its data
-#                            (default ~/.config/self-host)
-#   SELF_HOST_PUBLIC_ZONE    public DNS zone on deSEC; set, even empty, to skip
-#                            the question (default: ask, answer no)
-#   SELF_HOST_ACME_EMAIL     Let's Encrypt contact for the public zone
-#   SELF_HOST_DESEC_TOKEN_FILE  file that holds the deSEC token
-#
 set -euo pipefail
 
 REPO="momoi-labs/self-host"
-BINARY="self-host"
+BINARY="hatago"
 # The Colima LaunchDaemon runs this instead of colima; see install_colima_watchdog.
 WATCHDOG="self-host-colima"
 INSTALL_DIR="${INSTALL_DIR:-/usr/local/bin}"
-DNS_SUFFIX="${SELF_HOST_DNS:-home.lan}"
-HOST_IP="${SELF_HOST_IP:-}"
-# Resolved once, without `..` or symlinks, so init, the daemon launchd
-# starts from / and the Colima mount all name the same directory. /tmp on
-# macOS is really /private/tmp, and the Colima guest only has the latter.
-DATA_DIR="${SELF_HOST_DATA_DIR:-}"
-if [ -n "$DATA_DIR" ]; then
-	mkdir -p "$DATA_DIR" || {
-		echo "cannot create ${DATA_DIR}; create it and give it to $(id -un) first" >&2
-		exit 1
-	}
-	DATA_DIR=$(cd "$DATA_DIR" && pwd -P)
-	export SELF_HOST_DATA_DIR="$DATA_DIR"
-fi
-RUNTIME="${SELF_HOST_RUNTIME:-}"
-COLIMA_CPU="${SELF_HOST_COLIMA_CPU:-4}"
-COLIMA_MEMORY="${SELF_HOST_COLIMA_MEMORY:-6}"
-PUBLIC_ZONE="${SELF_HOST_PUBLIC_ZONE:-}"
-ACME_EMAIL="${SELF_HOST_ACME_EMAIL:-}"
-DESEC_TOKEN_FILE="${SELF_HOST_DESEC_TOKEN_FILE:-}"
+DNS="${HATAGO_DNS-${SELF_HOST_DNS-}}"
+DNS_SUFFIX="${DNS:-home.lan}"
+HOST_IP="${HATAGO_IP-${SELF_HOST_IP-}}"
+DATA_DIR="${HATAGO_DATA_DIR-${SELF_HOST_DATA_DIR-}}"
+RUNTIME="${HATAGO_RUNTIME-${SELF_HOST_RUNTIME-}}"
+COLIMA_CPU="${HATAGO_COLIMA_CPU-${SELF_HOST_COLIMA_CPU-}}"
+COLIMA_MEMORY="${HATAGO_COLIMA_MEMORY-${SELF_HOST_COLIMA_MEMORY-}}"
+COLIMA_CPU="${COLIMA_CPU:-4}"
+COLIMA_MEMORY="${COLIMA_MEMORY:-6}"
+PUBLIC_ZONE="${HATAGO_PUBLIC_ZONE-${SELF_HOST_PUBLIC_ZONE-}}"
+PUBLIC_ZONE_SET="${HATAGO_PUBLIC_ZONE+set}${SELF_HOST_PUBLIC_ZONE+set}"
+ACME_EMAIL="${HATAGO_ACME_EMAIL-${SELF_HOST_ACME_EMAIL-}}"
+DESEC_TOKEN_FILE="${HATAGO_DESEC_TOKEN_FILE-${SELF_HOST_DESEC_TOKEN_FILE-}}"
+BINARY_ONLY="${HATAGO_BINARY_ONLY-${SELF_HOST_BINARY_ONLY-}}"
+NATIVE="${HATAGO_NATIVE-${SELF_HOST_NATIVE-}}"
+COLIMA_READY_TIMEOUT="${HATAGO_COLIMA_READY_TIMEOUT-${SELF_HOST_COLIMA_READY_TIMEOUT-}}"
+COLIMA_POLL="${HATAGO_COLIMA_POLL-${SELF_HOST_COLIMA_POLL-}}"
+MAC_UPGRADE=""
 DESEC_TOKEN=""
 
 # Resolvers for the Colima VM. Any non-empty list frees port 53 on the Mac;
@@ -83,24 +57,76 @@ tmpdir=""
 
 main() {
 	local version="${1:-latest}"
+	if [ "$version" = --help ]; then
+		cat <<'EOF'
+Usage: bash install.sh [latest|snapshot|TAG]
 
+Install Hatago and the self-host compatibility command. A fresh macOS Host
+also gets Docker runtime setup, DNS and launchd supervision.
+
+INSTALL_DIR                Executable directory (default /usr/local/bin)
+HATAGO_BINARY_ONLY         Set to 1 to skip Host setup
+HATAGO_DATA_DIR            Explicit Platform data directory
+HATAGO_NATIVE              Set to 1 for Linux native boot supervision
+HATAGO_DNS                 Hostname suffix (default home.lan)
+HATAGO_IP                  Host LAN address (default detected)
+HATAGO_RUNTIME             existing or colima (default detected)
+HATAGO_COLIMA_CPU          Colima CPUs (default 4)
+HATAGO_COLIMA_MEMORY       Colima memory in GiB (default 6)
+HATAGO_COLIMA_READY_TIMEOUT Seconds to wait for Colima (default 300)
+HATAGO_COLIMA_POLL         Seconds between checks (default 15)
+HATAGO_PUBLIC_ZONE         deSEC public zone, empty to skip the prompt
+HATAGO_ACME_EMAIL          Let's Encrypt contact for the public zone
+HATAGO_DESEC_TOKEN_FILE    Path to the deSEC token
+
+Each HATAGO_* setting takes precedence over SELF_HOST_*, even when empty.
+EOF
+		return
+	fi
+
+	local os label
+	os=$(detect_os)
+	if [ "$os" = darwin ]; then
+		for label in "$PLATFORM_LABEL" "$PLATFORM_LABEL.native" "$COLIMA_LABEL" "$VMNET_LABEL" dev.momoi.hatago; do
+			if [ -f "$DAEMON_DIR/$label.plist" ]; then MAC_UPGRADE=1; fi
+		done
+		if [ -f /Library/PrivilegedHelperTools/dev.momoi.self-host ]; then MAC_UPGRADE=1; fi
+	fi
 	install_binary "$version"
 
-	if [ "${SELF_HOST_BINARY_ONLY:-}" = "1" ]; then
+	if [ "$BINARY_ONLY" = "1" ]; then
 		exit 0
 	fi
 
+	if [ -n "$MAC_UPGRADE" ]; then
+		echo "Existing Mac Host detected. Kept launchd, native helpers, Colima and resolvers in place."
+		return
+	fi
+	if [ "$os" = linux ] && [ "$BINARY" = hatago ]; then
+		adopt_services
+		if unit_exists self-host.service || unit_exists hatago.service; then
+			echo "Kept the existing Platform service and configuration. Restart it when ready to use the new binary."
+			return
+		fi
+	fi
+	if [ -n "$DATA_DIR" ]; then
+		mkdir -p "$DATA_DIR"
+		DATA_DIR=$(cd "$DATA_DIR" && pwd -P)
+		export HATAGO_DATA_DIR="$DATA_DIR" SELF_HOST_DATA_DIR="$DATA_DIR"
+	elif [ "$BINARY" = self-host ]; then
+		unset SELF_HOST_DATA_DIR
+	fi
 	ask_public_zone
 
-	case "$(detect_os)" in
+	case "$os" in
 		darwin) bootstrap_macos ;;
 		linux)
-			if [ "${SELF_HOST_NATIVE:-}" = "1" ]; then
-				install_native_supervision
+			if [ "$BINARY" = self-host ] && [ "$NATIVE" = 1 ] && ! unit_exists self-host-native.service && ! unit_exists hatago-native.service; then
+				install_native_supervision self-host
 			fi
 			save_public_zone
 			echo
-			echo "Next: self-host init --dns ${DNS_SUFFIX} && self-host serve"
+			echo "Next: ${BINARY} init --dns ${DNS_SUFFIX} && ${BINARY} serve"
 			echo "Platform daemon startup on Linux is not set up by this installer."
 			echo "Neither is the bridged network for Virtual machines: that is"
 			echo "vmnet, which is macOS only. Lima on Linux bridges another way."
@@ -112,7 +138,7 @@ main() {
 
 install_binary() {
 	local version="$1"
-	local os arch target archive url
+	local os arch target archive url expected actual
 
 	os=$(detect_os)
 	arch=$(detect_arch)
@@ -132,54 +158,72 @@ install_binary() {
 	esac
 
 	if [ "$version" = "latest" ]; then
-		version=$(curl -s "https://api.github.com/repos/${REPO}/releases/latest" | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
+		version=$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
 		if [ -z "$version" ]; then
 			echo "failed to determine latest version" >&2
 			exit 1
 		fi
 	fi
 
-	archive="${BINARY}_${version}_${target}.tar.gz"
-	url="https://github.com/${REPO}/releases/download/${version}/${archive}"
-
-	echo "downloading ${BINARY} ${version} for ${target}..."
+	[[ "$version" =~ ^[a-zA-Z0-9][a-zA-Z0-9._+-]*$ ]] || { echo "Invalid release tag" >&2; exit 1; }
+	url="https://github.com/${REPO}/releases/download/${version}"
 	tmpdir=$(mktemp -d)
 	trap 'rm -rf "$tmpdir"' EXIT
-
-	curl -fsSL "$url" -o "$tmpdir/$archive"
+	curl -fsSL "$url/checksums.txt" -o "$tmpdir/checksums.txt"
+	archive="hatago_${version}_${target}.tar.gz"
+	if ! awk 'NF != 2 || length($1) != 64 || $1 !~ /^[a-f0-9]+$/ {exit 1}' "$tmpdir/checksums.txt"; then
+		echo "Invalid release checksum manifest" >&2
+		exit 1
+	fi
+	if ! awk -v file="$archive" '$2 == file { found=1 } END { exit !found }' "$tmpdir/checksums.txt"; then
+		BINARY=self-host
+		archive="self-host_${version}_${target}.tar.gz"
+	fi
+	expected=$(awk -v file="$archive" '$2 == file {print $1}' "$tmpdir/checksums.txt")
+	[[ "$expected" =~ ^[0-9a-f]{64}$ ]] || { echo "Missing or invalid checksum for $archive" >&2; exit 1; }
+	echo "downloading ${BINARY} ${version} for ${target}..."
+	curl -fsSL "$url/$archive" -o "$tmpdir/$archive"
+	if [ "$os" = darwin ]; then
+		actual=$(shasum -a 256 "$tmpdir/$archive")
+	else
+		actual=$(sha256sum "$tmpdir/$archive")
+	fi
+	[ "${actual%% *}" = "$expected" ] || { echo "Checksum mismatch for $archive" >&2; exit 1; }
 	tar xzf "$tmpdir/$archive" -C "$tmpdir"
-
-	if [ -d "$tmpdir/s6" ]; then
+	[ -f "$tmpdir/$BINARY" ] && [ -x "$tmpdir/$BINARY" ] && [ ! -L "$tmpdir/$BINARY" ] || {
+		echo "Missing regular executable $BINARY" >&2; exit 1;
+	}
+	if [ "$os" = linux ] && ! command -v setcap >/dev/null 2>&1; then
+		echo "Install libcap (libcap2-bin on Debian/Ubuntu) and try again." >&2
+		exit 1
+	fi
+	if [ "$BINARY" = hatago ] || [ -d "$tmpdir/s6" ]; then
 		install_bundled_s6 "$target"
 	fi
-
-	if [ ! -w "$INSTALL_DIR" ]; then
-		echo "installing to ${INSTALL_DIR} (requires sudo)..."
-		# A Mac with Homebrew in /opt/homebrew has no /usr/local/bin at all,
-		# and `install` does not create the directory it writes into.
+	if [ ! -d "$INSTALL_DIR" ]; then
 		sudo install -d -m 755 "$INSTALL_DIR"
-		sudo install -m 755 "$tmpdir/$BINARY" "$INSTALL_DIR/$BINARY"
-	else
-		install -m 755 "$tmpdir/$BINARY" "$INSTALL_DIR/$BINARY"
 	fi
-
-	if [ "$os" = "linux" ]; then
-		# Native Git builds run after NoNewPrivs and a complete capability drop.
-		# Executing the network-capable main binary there is refused by Linux,
-		# so keep an identical capability-free copy in a protected directory.
+	if [ "$os" = linux ]; then
 		sudo install -d -m 755 -o root -g root /usr/libexec/self-host
 		sudo install -m 755 -o root -g root "$tmpdir/$BINARY" /usr/libexec/self-host/native-source-build
-		if ! command -v setcap >/dev/null 2>&1; then
-			echo "install libcap (libcap2-bin on Debian/Ubuntu), then run:" >&2
-			echo "  sudo setcap cap_net_bind_service=+ep ${INSTALL_DIR}/${BINARY}" >&2
-			exit 1
-		fi
-		# DNS now binds port 53 in this process, as the Operator.
-		sudo setcap cap_net_bind_service=+ep "$INSTALL_DIR/$BINARY"
 	fi
-
+	if [ "$BINARY" = hatago ]; then install_command hatago "$os"; fi
+	install_command self-host "$os"
 	echo "${BINARY} ${version} installed to ${INSTALL_DIR}/${BINARY}"
 }
+
+install_command() (
+	local name="$1" os="$2" staged elevate=""
+	if [ ! -w "$INSTALL_DIR" ]; then elevate=sudo; fi
+	[ ! -d "$INSTALL_DIR/$name" ] || { echo "Invalid executable path: $INSTALL_DIR/$name" >&2; exit 1; }
+	staged=$($elevate mktemp "$INSTALL_DIR/.$name.XXXXXX")
+	trap '$elevate rm -f "$staged"' EXIT
+	$elevate install -m 755 "$tmpdir/$BINARY" "$staged"
+	if [ "$os" = linux ]; then
+		sudo setcap cap_net_bind_service=+ep "$staged"
+	fi
+	$elevate mv -f "$staged" "$INSTALL_DIR/$name"
+)
 
 install_bundled_s6() {
 	local target="$1" tool license group=root
@@ -195,6 +239,9 @@ install_bundled_s6() {
 		check_native_macos_directory "$destination"
 		check_native_macos_directory "$licenses"
 	fi
+	[ -d "$tmpdir/s6" ] && [ -z "$(find "$tmpdir/s6" -type l -print)" ] || {
+		echo "Missing or symlinked s6 bundle" >&2; exit 1;
+	}
 	local tools=(s6-svscan s6-supervise s6-svscanctl s6-svc s6-svwait s6-svok s6-svstat s6-log s6-setlock s6-ftrigrd)
 	# Linux Git builds use the release's static launcher instead of a Host compiler.
 	if [[ "$target" = *-linux-* ]]; then tools+=(source-build-guard); fi
@@ -208,11 +255,10 @@ install_bundled_s6() {
 		[ -s "$tmpdir/s6/licenses/$license.txt" ] || { echo "incomplete release: missing $license license" >&2; exit 1; }
 	done
 	grep -qxF "target $target" "$tmpdir/s6/versions.txt" || { echo "release has wrong or missing s6 target metadata" >&2; exit 1; }
-	if [[ "$target" = *-apple-darwin ]]; then
-		grep -qxF "prefix $destination" "$tmpdir/s6/versions.txt" || {
-			echo "refusing macOS s6 tools compiled for an unprotected test prefix" >&2; exit 1;
-		}
-	fi
+	grep -qxF "prefix $destination" "$tmpdir/s6/versions.txt" || {
+		echo "Incorrect s6 prefix for $target" >&2; exit 1;
+	}
+	if [ -n "$MAC_UPGRADE" ]; then return; fi
 	echo "installing bundled s6 (requires sudo)..."
 	sudo install -d -m 755 -o root -g "$group" "$destination" "$licenses"
 	for tool in "${tools[@]}"; do
@@ -224,9 +270,46 @@ install_bundled_s6() {
 	sudo install -m 644 -o root -g "$group" "$tmpdir/s6/versions.txt" "$licenses/versions.txt"
 }
 
+unit_exists() {
+	local dir
+	for dir in /etc/systemd/system /run/systemd/system /usr/local/lib/systemd/system /usr/lib/systemd/system /lib/systemd/system; do
+		if [ -e "$dir/$1" ] || [ -L "$dir/$1" ]; then return 0; fi
+	done
+	return 1
+}
+
+adopt_services() {
+	local suffix old new dir=/etc/systemd/system changed=""
+	for suffix in .service -native.service; do
+		old="self-host$suffix"
+		new="hatago$suffix"
+		[ -f "$dir/$old" ] && [ ! -L "$dir/$old" ] || continue
+		if unit_exists "$new"; then
+			if [ ! "$dir/$old" -ef "$dir/$new" ]; then
+				echo "Both $old and $new exist. Leaving both untouched." >&2
+			fi
+		else
+			sudo ln -s "$old" "$dir/$new"
+			changed=1
+		fi
+	done
+	if [ -n "$changed" ] && [ -d /run/systemd/system ]; then sudo systemctl daemon-reload; fi
+	if [ "$NATIVE" = 1 ] && ! unit_exists self-host-native.service && ! unit_exists hatago-native.service; then
+		if [ -d /var/lib/self-host/native ] || [ -d /var/lib/self-host/native-data ]; then
+			if [ -d /var/lib/hatago/native ] || [ -d /var/lib/hatago/native-data ]; then
+				echo "Both /var/lib/hatago and /var/lib/self-host contain native state. Resolve the conflict first." >&2
+				exit 1
+			fi
+			install_native_supervision self-host
+		else
+			install_native_supervision hatago
+		fi
+	fi
+}
+
 # Opt-in boot setup. The release always installs its private s6 tools.
 install_native_supervision() {
-	local tool unit
+	local tool unit name="$1" other=self-host
 	command -v systemctl >/dev/null || { echo "native boot supervision requires systemd" >&2; exit 1; }
 	if [ -d /usr/libexec/self-host/s6 ]; then
 		for tool in s6-svscan s6-supervise s6-svscanctl s6-svc s6-svwait s6-svok s6-svstat s6-log s6-setlock s6-ftrigrd; do
@@ -239,31 +322,35 @@ install_native_supervision() {
 		done
 	fi
 	[ -f /sys/fs/cgroup/cgroup.controllers ] || { echo "native Applications require cgroup v2 with cpu, memory and pids" >&2; exit 1; }
-	unit="$tmpdir/self-host-native.service"
+	unit="$tmpdir/$name-native.service"
 	cat >"$unit" <<EOF
 [Unit]
-Description=self-host native Application supervision
+Description=$name native Application supervision
 After=local-fs.target
 
 [Service]
 Type=simple
 User=root
 Group=root
-ExecStart=${INSTALL_DIR}/${BINARY} native-scan --root /var/lib/self-host/native
+ExecStart=${INSTALL_DIR}/${name} native-scan --root /var/lib/$name/native
 Restart=on-failure
 RestartSec=2
 Delegate=cpu memory pids
 KillMode=control-group
 TimeoutStopSec=30
 UMask=0077
-StateDirectory=self-host
+StateDirectory=$name
 
 [Install]
 WantedBy=multi-user.target
 EOF
-	sudo install -m 644 -o root -g root "$unit" /etc/systemd/system/self-host-native.service
+	sudo install -m 644 -o root -g root "$unit" "/etc/systemd/system/$name-native.service"
+	if [ "$BINARY" = hatago ]; then
+		if [ "$name" = self-host ]; then other=hatago; fi
+		sudo ln -s "$name-native.service" "/etc/systemd/system/$other-native.service"
+	fi
 	sudo systemctl daemon-reload
-	sudo systemctl enable --now self-host-native.service
+	sudo systemctl enable --now "$name-native.service"
 	echo "Native Application boot supervision enabled."
 }
 
@@ -307,7 +394,7 @@ bootstrap_macos() {
 	fi
 
 	echo
-	echo "=== Preparing this Mac as a self-host Host ==="
+	echo "=== Preparing this Mac as a $BINARY Host ==="
 	echo "Operator: $operator"
 	echo
 
@@ -366,7 +453,7 @@ choose_runtime() {
 		RUNTIME="existing"
 		echo "Docker already answers; keeping the runtime that is there."
 		echo "Unattended startup then depends on that runtime starting before login,"
-		echo "which Docker Desktop and OrbStack do not do. Set SELF_HOST_RUNTIME=colima"
+		echo "which Docker Desktop and OrbStack do not do. Set HATAGO_RUNTIME=colima"
 		echo "to install Colima under a LaunchDaemon instead."
 	else
 		RUNTIME="colima"
@@ -445,6 +532,10 @@ prepare_colima() {
 		<string>${brew_prefix}/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
 		<key>COLIMA</key>
 		<string>${brew_prefix}/bin/colima</string>
+		<key>HATAGO_COLIMA_READY_TIMEOUT</key>
+		<string>$(xml_escape "$COLIMA_READY_TIMEOUT")</string>
+		<key>HATAGO_COLIMA_POLL</key>
+		<string>$(xml_escape "$COLIMA_POLL")</string>
 	</dict>
 	<key>StandardOutPath</key>
 	<string>${home}/Library/Logs/self-host/colima.log</string>
@@ -619,8 +710,10 @@ install_colima_watchdog() {
 set -u
 
 COLIMA="${COLIMA:-colima}"
-READY_TIMEOUT="${SELF_HOST_COLIMA_READY_TIMEOUT:-300}"
-POLL="${SELF_HOST_COLIMA_POLL:-15}"
+READY_TIMEOUT="${HATAGO_COLIMA_READY_TIMEOUT-${SELF_HOST_COLIMA_READY_TIMEOUT-}}"
+READY_TIMEOUT="${READY_TIMEOUT:-300}"
+POLL="${HATAGO_COLIMA_POLL-${SELF_HOST_COLIMA_POLL-}}"
+POLL="${POLL:-15}"
 
 "$COLIMA" start --foreground &
 child=$!
@@ -727,7 +820,7 @@ wait_for_docker() {
 }
 
 ask_public_zone() {
-	if [ -z "${SELF_HOST_PUBLIC_ZONE+set}" ] && (exec </dev/tty) 2>/dev/null; then
+	if [ -z "$PUBLIC_ZONE_SET" ] && (exec </dev/tty) 2>/dev/null; then
 		local answer suffix
 		echo
 		echo "By default the Platform signs its own certificates with a local CA,"
@@ -743,21 +836,21 @@ ask_public_zone() {
 		read -rp "Email for Let's Encrypt: " ACME_EMAIL </dev/tty
 		read -rsp "deSEC token (not shown): " DESEC_TOKEN </dev/tty
 		echo
-		if [ -z "${SELF_HOST_DNS:-}" ]; then
+		if [ -z "$DNS" ]; then
 			read -rp "DNS suffix [${PUBLIC_ZONE}]: " suffix </dev/tty
 			DNS_SUFFIX="${suffix:-$PUBLIC_ZONE}"
 		fi
 	fi
 	[ -n "$PUBLIC_ZONE" ] || return 0
-	if [ -n "${SELF_HOST_PUBLIC_ZONE:-}" ] && [ -z "${SELF_HOST_DNS:-}" ]; then
+	if [ -n "$PUBLIC_ZONE_SET" ] && [ -z "$DNS" ]; then
 		DNS_SUFFIX="$PUBLIC_ZONE"
 	fi
 	if [ -z "$ACME_EMAIL" ]; then
-		echo "the public zone needs an email for Let's Encrypt; set SELF_HOST_ACME_EMAIL" >&2
+		echo "the public zone needs an email for Let's Encrypt; set HATAGO_ACME_EMAIL" >&2
 		exit 1
 	fi
 	if [ -z "$DESEC_TOKEN" ] && [ ! -r "$DESEC_TOKEN_FILE" ]; then
-		echo "the public zone needs a deSEC token; set SELF_HOST_DESEC_TOKEN_FILE" >&2
+		echo "the public zone needs a deSEC token; set HATAGO_DESEC_TOKEN_FILE" >&2
 		exit 1
 	fi
 	case "$DNS_SUFFIX" in
@@ -782,7 +875,8 @@ save_public_zone() {
 # and break every machine that trusts the old CA. A CLI config is what a
 # finished init leaves behind, so its presence is the signal to skip.
 init_platform() {
-	if [ -f "${DATA_DIR:-$HOME/.config/self-host}/config.json" ]; then
+	if [ -f "${DATA_DIR:-$HOME/.config/$BINARY}/config.json" ] ||
+		[ -f "${DATA_DIR:-$HOME/.config/self-host}/config.json" ]; then
 		echo "the Platform is already initialized; keeping its keys and certificates."
 		return
 	fi
@@ -1100,12 +1194,13 @@ EOF
 }
 
 install_platform_daemon() {
-	local operator="$1" home="$2" path data_dir=""
+	local operator="$1" home="$2" path data_dir="" data_key=HATAGO_DATA_DIR
+	if [ "$BINARY" = self-host ]; then data_key=SELF_HOST_DATA_DIR; fi
 	path="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 	# The daemon needs the data directory init used, every time it starts.
 	if [ -n "$DATA_DIR" ]; then
 		data_dir="
-		<key>SELF_HOST_DATA_DIR</key>
+		<key>${data_key}</key>
 		<string>$(xml_escape "$DATA_DIR")</string>"
 	fi
 
@@ -1161,7 +1256,7 @@ EOF
 # quick unless something is wrong; say where to look rather than fail.
 wait_for_platform() {
 	local i
-	for i in $(seq 1 60); do
+	for ((i=0; i<60; i++)); do
 		if curl -fsS -o /dev/null --max-time 2 "http://127.0.0.1:3721/console/"; then
 			echo "The Platform answers on http://127.0.0.1:3721."
 			return 0
