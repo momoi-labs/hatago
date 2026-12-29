@@ -36,16 +36,18 @@ import {
   settingsSections,
   type SettingId,
 } from "../lib/settingsSections.js";
+import { useConsoleWidth } from "../lib/viewportWidth.js";
 import type { AcmeSettings } from "../lib/types.js";
 import { ApiKeys } from "./settings/ApiKeys.js";
 import { Passkeys } from "./settings/Passkeys.js";
 import { BackupStorage, MaintenanceWindow } from "./settings/Backups.js";
 import { YourHost } from "./settings/DnsSetup.js";
-import { ApplicationDefaults, AuditHistory, HostAccess, NativeBuildLimits, SourceBuildTimeouts } from "./settings/General.js";
+import { ApplicationDefaults, AuditHistory, Display, HostAccess, NativeBuildLimits, SourceBuildTimeouts } from "./settings/General.js";
 import { PublicCertificates } from "./settings/PublicCertificates.js";
 import { ScheduledTasks } from "./settings/ScheduledTasks.js";
 
 const cards: Record<SettingId, ComponentType<{ id: string }>> = {
+  display: Display,
   applications: ApplicationDefaults,
   "native-build-limits": NativeBuildLimits,
   "build-timeouts": SourceBuildTimeouts,
@@ -82,6 +84,7 @@ type ChangedSettingsState = {
 };
 
 function useChangedSettings(enabled: boolean): ChangedSettingsState {
+  const [consoleWidth] = useConsoleWidth();
   const settings = useQuery({ ...settingsQuery, enabled });
   const apiKeys = useQuery({ ...apiKeysQuery, enabled });
   const backupStorage = useQuery({ ...backupStorageQuery, enabled });
@@ -108,6 +111,7 @@ function useChangedSettings(enabled: boolean): ChangedSettingsState {
   const incomplete = enabled && (queries.some((q) => q.isError) || Boolean(gitError));
 
   const changed = new Set<SettingId>();
+  if (consoleWidth !== "auto") changed.add("display");
   if (settings.data) {
     if (settings.data.pullNewerImages.source !== "default" || settings.data.rewriteHost.source !== "default") {
       changed.add("applications");
@@ -247,7 +251,7 @@ export function SettingsDialog({
             </DialogClose>
           </div>
           <DialogDescription>
-            Host defaults, access credentials, networking and scheduled backups.
+            Display, Host defaults, access credentials, networking and scheduled backups.
           </DialogDescription>
           <SettingsFilterBar>
             <Search

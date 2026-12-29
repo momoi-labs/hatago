@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="en"
   data-theme="light"
-  data-accent="aresta"
-  data-neutral="aresta"
+  data-accent="noren"
+  data-neutral="snes"
   data-primary="accent"
   data-typeface="inter"
   data-technical-text="mono"
@@ -53,7 +53,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#ffffff">
+  <meta name="theme-color" content="#e8e5db">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32">
   <link rel="icon" href="/icon-512.png" type="image/png" sizes="512x512">
@@ -70,9 +70,15 @@
       var meta = document.querySelector && document.querySelector('meta[name="theme-color"]');
       if (meta) {
         var dark = stored === "dark" || (stored === "system" && typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches);
-        meta.setAttribute("content", dark ? "#1e1e1e" : "#ffffff");
+        meta.setAttribute("content", dark ? "#292824" : "#e8e5db");
       }
     } catch (cause) {}
+    var width = "auto";
+    try {
+      var storedWidth = localStorage.getItem("hatago-console-width");
+      if (storedWidth === "50" || storedWidth === "75" || storedWidth === "100") width = storedWidth;
+    } catch (cause) {}
+    document.documentElement.dataset.consoleWidth = width;
   </script>
 </head>
 <body>

@@ -13,6 +13,8 @@ import {
   AlertDialogTitle,
   Button,
   Input,
+  RadioGroup,
+  RadioGroupItem,
   Select,
   SelectContent,
   SelectItem,
@@ -32,6 +34,7 @@ import { api, failureOf } from "../../lib/api.js";
 import { timeoutProblem } from "../../lib/format.js";
 import { settingsQuery } from "../../lib/queries.js";
 import type { Settings } from "../../lib/types.js";
+import { isConsoleWidth, useConsoleWidth, type ConsoleWidth } from "../../lib/viewportWidth.js";
 
 const DEFAULT_RETENTION = "30d";
 
@@ -52,6 +55,40 @@ function join(amount: string, unit: string): string {
 }
 
 export type PaneProps = { id: string };
+
+const widthOptions: { value: ConsoleWidth; label: string }[] = [
+  { value: "auto", label: "Auto" },
+  { value: "50", label: "50%" },
+  { value: "75", label: "75%" },
+  { value: "100", label: "100%" },
+];
+
+export function Display({ id }: PaneProps) {
+  const [width, setWidth] = useConsoleWidth();
+
+  return (
+    <SettingsSection id={`setting-${id}`} title="Display" reserveMeta={false}>
+      <SettingsRow
+        title="Console width"
+        description="Auto adapts to your monitor. 50% keeps a compact 1380px frame, 75% uses three quarters of the window, and 100% fills it. Saved in this browser."
+        controlLayout="stack"
+        control={(ids) => (
+          <RadioGroup
+            variant="segmented"
+            label={<span className="offscreen">Console width</span>}
+            aria-describedby={ids.descriptionId}
+            value={width}
+            onValueChange={(next) => { if (isConsoleWidth(next)) setWidth(next); }}
+          >
+            {widthOptions.map((option) => (
+              <RadioGroupItem key={option.value} value={option.value} label={option.label} />
+            ))}
+          </RadioGroup>
+        )}
+      />
+    </SettingsSection>
+  );
+}
 
 export function AuditHistory({ id }: PaneProps) {
   const { data: settings, refetch } = useQuery(settingsQuery);

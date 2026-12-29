@@ -8,6 +8,7 @@ export const settingsSections = [
     id: "general",
     title: "General",
     settings: [
+      { id: "display", title: "Display", keywords: "width layout viewport centered full screen console" },
       { id: "applications", title: "Applications", keywords: "pull newer images rewrite host defaults" },
       { id: "native-build-limits", title: "Native Git build limits", keywords: "mise mib source payload files native" },
       { id: "build-timeouts", title: "Docker build timeouts", keywords: "docker image build timeout duration" },

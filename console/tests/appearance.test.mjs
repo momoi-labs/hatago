@@ -10,8 +10,8 @@ import { applyTheme, currentTheme } from "../src/lib/theme.ts";
 const appearance = {
   lang: "en",
   "data-theme": "light",
-  "data-accent": "aresta",
-  "data-neutral": "aresta",
+  "data-accent": "noren",
+  "data-neutral": "snes",
   "data-primary": "accent",
   "data-typeface": "inter",
   "data-technical-text": "mono",
@@ -75,13 +75,13 @@ for (const entry of ["index", "login", "setup"]) {
 
   test(`${entry} loads only the configured fonts and declares theme-color`, () => {
     assert.doesNotMatch(html, /DM\+Sans/);
-    assert.match(html, /<meta name="theme-color" content="#ffffff">/);
+    assert.match(html, /<meta name="theme-color" content="#e8e5db">/);
   });
 
   test(`${entry} applies the saved theme before first paint`, () => {
     const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
     for (const stored of [null, "invalid", "light", "dark", "system", "blocked"]) {
-      let themeColor = "#ffffff";
+      let themeColor = "#e8e5db";
       const document = {
         documentElement: { dataset: { theme: "light" } },
         querySelector(selector) {
@@ -100,7 +100,7 @@ for (const entry of ["index", "login", "setup"]) {
       });
       const expected = stored === "system" ? undefined : stored === "dark" ? "dark" : "light";
       assert.equal(document.documentElement.dataset.theme, expected, stored);
-      assert.equal(themeColor, stored === "dark" ? "#1e1e1e" : "#ffffff", stored);
+      assert.equal(themeColor, stored === "dark" ? "#292824" : "#e8e5db", stored);
     }
   });
 }
@@ -143,4 +143,11 @@ test("Kiso cards include the shaped shadow paint layer", () => {
   const markup = renderToStaticMarkup(createElement(Card, null, "Panel content"));
   assert.match(markup, /<span class="panel-shadow" aria-hidden="true"><span><span><\/span><\/span><span><\/span><\/span>/);
   assert.match(markup, /Panel content/);
+});
+
+test("the console frame sits on a flat backdrop", () => {
+  const css = readFileSync(new URL("../src/console.css", import.meta.url), "utf8");
+  const backdrop = css.match(/body:has\(> #root > \.app-shell\) \{([^}]*)\}/)[1];
+  assert.match(backdrop, /background-color: var\(--color-surface\)/);
+  assert.doesNotMatch(backdrop, /background-image/);
 });
