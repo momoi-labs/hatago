@@ -13,6 +13,7 @@ and when /console/ does not answer the previous binary goes back.
   --stage     build, copy and run --version on SERVER, without installing
   --rollback  put back the binary from before the last push
 
+HATAGO_DEPLOY_API sets the base URL for the /console/ probe on SERVER.
 Only Linux servers are supported, x86_64 and aarch64.
 EOF
 }
@@ -51,9 +52,9 @@ EOF
 
 deploy() {
 	local api
-	printf -v api '%q' "${HATAGO_API-${SELF_HOST_API-}}"
+	printf -v api '%q' "${HATAGO_DEPLOY_API-}"
 	remote "hatago-$mode" "(set -- $mode
-HATAGO_API=$api
+HATAGO_DEPLOY_API=$api
 $(cat scripts/deploy-snapshot-host.sh))"
 }
 

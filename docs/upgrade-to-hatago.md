@@ -116,9 +116,10 @@ existing binaries to `/root/hatago.previous`, then replaces `hatago`,
 existing copies of both commands in `/usr/bin` and `/usr/local/bin`.
 
 The script restarts the active unit and rolls back if the public `/console/`
-page fails to respond. For a custom API address, set `HATAGO_API` (legacy
-`SELF_HOST_API`) to the base URL reachable from the Host. No API key is
-required. To restore the previous files manually, run
+page fails to respond. For a custom API address, set `HATAGO_DEPLOY_API` to
+the base URL reachable from the Host. The script prints the probe URL and
+ignores `HATAGO_API` and `SELF_HOST_API`. No API key is required.
+To restore the previous files manually, run
 `mise run deploy-snapshot <server> --rollback`. If the daemon is stopped or
 failed, rollback uses the single installed primary unit.
 
@@ -132,7 +133,8 @@ curl -fsSL https://raw.githubusercontent.com/momoi-labs/self-host/main/install.s
 
 On a configured Host, the installer updates `/usr/local/bin/hatago` and
 `/usr/local/bin/self-host`. It keeps the LaunchDaemons, Colima, resolvers,
-native helper and s6 bundle in place. If setup stopped partway through,
+native helper and s6 bundle in place. It loads any missing Platform, native
+or vmnet jobs from their existing plists. If setup stopped partway through,
 rerun the installer with the same settings to finish the missing steps,
 including vmnet. Restart the Platform daemon when ready.
 
@@ -148,7 +150,8 @@ curl -fsSL https://raw.githubusercontent.com/momoi-labs/self-host/main/install.s
   HATAGO_UPDATE_MACOS_HELPER=1 bash
 ```
 
-Replacing the helper drops its Full Disk Access grant. If native Applications
+The installer restarts the native supervisor after replacing the helper.
+The replacement drops its Full Disk Access grant. If native Applications
 use external drives, [renew the grant and restart the supervisor](macos-native-applications.md#external-drives).
 
 For CLI-only installs on macOS, the Homebrew cask stays `self-host` in

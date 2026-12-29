@@ -120,16 +120,17 @@ case "$*" in
 				sleep 0.05
 			done
 		fi
-		SELF_HOST_LISTEN=127.0.0.1:3722 "$BIN_DIR/${PRIMARY%.service}" -D /custom serve --no-dns >/daemon.log 2>&1 &
+		SELF_HOST_LISTEN="127.0.0.1:$PORT" "$BIN_DIR/${PRIMARY%.service}" -D /custom serve --no-dns >/daemon.log 2>&1 &
 		echo $! > /pid ;;
 	*) exit 1 ;;
 esac
 SH
 		chmod +x /stubs/systemctl
-		export PRIMARY=self-host.service BIN_DIR=/usr/local/bin HATAGO_API=http://localhost:3722
+		export PRIMARY=self-host.service BIN_DIR=/usr/local/bin PORT=3722
+		export HATAGO_DEPLOY_API=http://localhost:$PORT HATAGO_API=http://localhost:1 SELF_HOST_API=http://localhost:2
 		systemctl restart "$PRIMARY"
 		for ((i=0; i<100; i++)); do
-			if curl -fs "$HATAGO_API/console/" -o /dev/null; then break; fi
+			if curl -fs "$HATAGO_DEPLOY_API/console/" -o /dev/null; then break; fi
 			sleep 0.1
 		done
 		: > /calls
@@ -150,12 +151,13 @@ SH
 set -eu
 case "$3" in
 	cp) cp "${4#:}" "${5#:}" ;;
-	run) unset HATAGO_API SELF_HOST_API; bash "${!#}" ;;
+	run) unset HATAGO_DEPLOY_API; bash "${!#}" ;;
 	*) exit 1 ;;
 esac
 SH
 		chmod +x /stubs/rex
-		(cd /fixture && SELF_HOST_API=http://localhost:1 bash scripts/deploy-snapshot.sh fixture --rollback)
+		(cd /fixture && bash scripts/deploy-snapshot.sh fixture --rollback) | tee /probe
+		grep -Fxq "Probing $HATAGO_DEPLOY_API/console/ for $PRIMARY" /probe
 		systemctl is-active --quiet "$PRIMARY"
 		cmp /usr/local/bin/self-host /original
 		[[ ! -e /usr/local/bin/hatago ]]
@@ -167,7 +169,8 @@ SH
 		echo local-hatago > /usr/local/bin/hatago
 		echo local-self-host > /usr/local/bin/self-host
 		sha256sum /usr/local/bin/{hatago,self-host} /usr/bin/hatago "$helper" > /before
-		export PRIMARY=hatago.service BIN_DIR=/usr/bin
+		export PRIMARY=hatago.service BIN_DIR=/usr/bin PORT=3721
+		unset HATAGO_DEPLOY_API
 		rm /alias
 		: > /calls
 		bash /fixture/scripts/deploy-snapshot-host.sh push
@@ -175,7 +178,8 @@ SH
 		for path in /usr/{local/bin,bin}/{hatago,self-host} "$helper"; do
 			cmp "$path" /root/hatago.next
 		done
-		bash /fixture/scripts/deploy-snapshot-host.sh rollback
+		(cd /fixture && bash scripts/deploy-snapshot.sh fixture --rollback) | tee /probe
+		grep -Fxq "Probing http://127.0.0.1:3721/console/ for $PRIMARY" /probe
 		sha256sum --quiet -c /before
 		[[ ! -e /usr/bin/self-host && ! -f "$root/config.json" ]]
 		kill "$(cat /pid)"

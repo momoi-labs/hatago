@@ -183,7 +183,18 @@ const macInstall = `
   install_native_macos() { exit 33; }
   install_platform_daemon() { exit 34; }
   install_vmnet() { exit 35; }
-  sudo() { exit 36; }
+  sleep() { :; }
+  launchctl() {
+    echo "$*" >> calls
+    case "$1" in
+      print) test ! -f "\${2#system/}.unloaded" && printf '\\tpid = 123\\n' ;;
+      bootout) touch "\${2#system/}.unloaded" ;;
+      bootstrap) test -f "$3" && test ! -f fail && rm "\${3%.plist}.unloaded" ;;
+      enable) : ;;
+      *) exit 36 ;;
+    esac
+  }
+  sudo() { test "$1" = launchctl || exit 36; "$@"; }
   native() {
     touch "$PLATFORM_LABEL.native.plist" "$MAC_HELPER" "$MAC_SUDOERS"
     mkdir -p "$MAC_HELPER.s6"
@@ -201,12 +212,12 @@ const macInstall = `
   }
 `;
 
-test("a Mac install interrupted after Colima resumes without replacing the existing runtime", t => {
+test("a Mac install interrupted after Colima restores Homebrew on PATH before waiting for Docker", t => {
   const result = installer(t, macInstall + `
     touch "$COLIMA_LABEL.plist"
     ask_public_zone() { :; }
-    sudo() { test "$*" = "launchctl print system/$COLIMA_LABEL"; }
-    wait_for_docker() { :; }
+    require_brew() { export PATH="$HOME/brew/bin:$PATH"; }
+    wait_for_docker() { test "\${PATH%%:*}" = "$HOME/brew/bin"; }
     init_platform() { echo init; }
     save_public_zone() { :; }
     configure_resolver() { :; }
@@ -215,17 +226,47 @@ test("a Mac install interrupted after Colima resumes without replacing the exist
     install_platform_daemon() { echo platform; }
     install_vmnet() { echo vmnet; }
     main snapshot
+    grep -qx "print system/$COLIMA_LABEL" calls
   `, { HATAGO_RUNTIME: "colima" });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /init\nnative\nplatform\nvmnet\n/);
 });
 
-test("a Mac install interrupted before vmnet resumes only that step", t => {
+test("rerunning the Mac installer retries failed bootstraps and leaves loaded daemons alone", t => {
+  for (const label of ["dev.momoi.self-host", "dev.momoi.hatago", "dev.momoi.self-host.native", "dev.momoi.self-host.vmnet"]) {
+    const result = installer(t, macInstall + `
+      platform
+      native
+      vmnet
+      if [ "$LABEL" = dev.momoi.hatago ]; then mv "$PLATFORM_LABEL.plist" "$LABEL.plist"; fi
+      touch "$LABEL.unloaded" fail
+      set +e
+      (set -e; main snapshot)
+      status=$?
+      set -e
+      test "$status" = 1
+      test "$(grep -c '^bootstrap ' calls)" = 5
+      rm fail
+      : > calls
+      main snapshot
+      test ! -f "$LABEL.unloaded"
+      test "$(grep '^bootstrap ' calls)" = "bootstrap system $DAEMON_DIR/$LABEL.plist"
+      ! grep -q '^bootout ' calls
+    `, { LABEL: label });
+    assert.equal(result.status, 0, label + "\n" + result.stderr);
+    assert.match(result.stderr, /run this installer again/);
+    assert.match(result.stdout, /Existing Mac Host/);
+  }
+});
+
+test("a partial Mac install resumes vmnet and loads the existing Platform plist", t => {
   const result = installer(t, macInstall + `
     platform
     native
+    touch "$PLATFORM_LABEL.unloaded"
     install_vmnet() { echo "installed vmnet"; }
     main snapshot
+    test ! -f "$PLATFORM_LABEL.unloaded"
   `);
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /installed vmnet/);
@@ -267,19 +308,23 @@ test("complete Mac upgrades preserve the helper and s6 unless explicitly request
         case "$1" in
           install) echo "install \${!#}" ;;
           mv) echo "replace $4" ;;
+          launchctl) "$@" ;;
           *) exit 37 ;;
         esac
       }
       main snapshot
+      cat calls
     `, { ...settings, RELEASE: join(f.prebuilt, targets[2]) });
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /Existing Mac Host/);
     if (refresh) {
       for (const tool of tools(targets[2])) assert.ok(result.stdout.includes(`/helper.s6/${tool}\n`));
       assert.match(result.stdout, /install .*\/helper\.new\nreplace .*\/helper\n/);
-      assert.match(result.stdout, /grant Full Disk Access/);
+      assert.match(result.stdout, /bootstrap system .*\/dev\.momoi\.self-host\.native\.plist/);
+      assert.match(result.stdout, /Full Disk Access/);
+      assert.match(result.stdout, /sudo launchctl kickstart -k system\/dev\.momoi\.self-host\.native/);
     } else {
-      assert.doesNotMatch(result.stdout, /^(install|replace) /m);
+      assert.doesNotMatch(result.stdout, /^(install|replace|bootout|bootstrap) /m);
       assert.match(result.stdout, /HATAGO_UPDATE_MACOS_HELPER=1/);
     }
   }
