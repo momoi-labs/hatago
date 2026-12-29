@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 pub struct HostLayout {
     pub root: PathBuf,
     pub explicit: bool,
-    pub native: PathBuf,
 }
 
 fn metadata(path: &Path) -> Result<Option<fs::Metadata>> {
@@ -105,33 +104,40 @@ pub fn native_root(lib: &Path, units: &Path) -> Result<PathBuf> {
 pub(crate) fn service(units: &Path, role: &str) -> Result<Option<&'static str>> {
     let mut primary = None;
     let mut alias = None;
+    let mut masked = None;
     for (name, other) in [("hatago", "self-host"), ("self-host", "hatago")] {
         let path = units.join(format!("{name}-{role}.service"));
-        match fs::symlink_metadata(&path) {
-            Ok(meta) if meta.is_symlink() => {
-                let target = fs::read_link(&path)?;
-                let expected = format!("{other}-{role}.service");
-                anyhow::ensure!(
-                    target == Path::new(&expected) || target == units.join(&expected),
-                    "unexpected service alias {}",
-                    path.display()
-                );
-                alias = Some(other);
-            }
-            Ok(meta) => {
-                anyhow::ensure!(
-                    meta.is_file() && primary.is_none(),
-                    "conflicting or invalid hatago-{role}.service and self-host-{role}.service in {}",
-                    units.display()
-                );
-                primary = Some(name);
-            }
-            Err(e) if e.kind() == ErrorKind::NotFound => (),
+        let meta = match fs::symlink_metadata(&path) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
             Err(e) => return Err(e).with_context(|| format!("inspect {}", path.display())),
+        };
+        if meta.is_symlink() {
+            let target = fs::read_link(&path)?;
+            if target == Path::new("/dev/null") {
+                masked = Some(name);
+                continue;
+            }
+            let expected = format!("{other}-{role}.service");
+            if target == Path::new(&expected) || target == units.join(&expected) {
+                alias = Some(other);
+                continue;
+            }
+            anyhow::ensure!(
+                target.file_name() == path.file_name(),
+                "unexpected service alias {}",
+                path.display()
+            );
         }
+        anyhow::ensure!(
+            fs::metadata(&path)?.is_file() && primary.is_none(),
+            "conflicting or invalid hatago-{role}.service and self-host-{role}.service in {}",
+            units.display()
+        );
+        primary = Some(name);
     }
     anyhow::ensure!(
-        alias.is_none() || alias == primary,
+        alias.is_none() || alias == primary || alias == masked,
         "broken {role} service alias in {}",
         units.display()
     );
@@ -174,14 +180,9 @@ impl HostLayout {
                     .join(".config"),
             )?,
         };
-        #[cfg(target_os = "macos")]
-        let native = PathBuf::from("/Library/Application Support/self-host");
-        #[cfg(not(target_os = "macos"))]
-        let native = native_root(Path::new("/var/lib"), Path::new("/etc/systemd/system"))?;
         Ok(Self {
             root,
             explicit: explicit.is_some(),
-            native,
         })
     }
 }

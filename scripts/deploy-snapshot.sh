@@ -8,7 +8,7 @@ Usage: mise run deploy-snapshot SERVER [--stage | --rollback]
 Builds this checkout for SERVER, a Rex host label. The target follows the
 server: its OS, CPU and, on Linux, its glibc version. The binary goes over
 with Rex and is installed the way install.sh does. The service restarts,
-and when /health does not answer the previous binary goes back.
+and when /console/ does not answer the previous binary goes back.
 
   --stage     build, copy and run --version on SERVER, without installing
   --rollback  put back the binary from before the last push
@@ -50,7 +50,10 @@ EOF
 }
 
 deploy() {
+	local api
+	printf -v api '%q' "${HATAGO_API-${SELF_HOST_API-}}"
 	remote "hatago-$mode" "(set -- $mode
+HATAGO_API=$api
 $(cat scripts/deploy-snapshot-host.sh))"
 }
 

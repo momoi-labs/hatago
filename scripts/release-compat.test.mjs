@@ -169,19 +169,136 @@ test("installer prefers present HATAGO values including empty strings before cre
   }
 });
 
-test("Mac upgrades skip fresh launchd, helper and resolver setup", t => {
-  const result = installer(t, `
-    DAEMON_DIR="$PWD"
-    touch dev.momoi.self-host.plist
-    detect_os() { echo darwin; }
-    install_binary() { test "$MAC_UPGRADE" = 1; }
-    ask_public_zone() { exit 31; }
-    bootstrap_macos() { exit 32; }
+const macInstall = `
+  DAEMON_DIR="$PWD"
+  MAC_HELPER="$PWD/helper"
+  MAC_SUDOERS="$PWD/sudoers"
+  SOCKET_VMNET_PREFIX="$PWD/vmnet"
+  detect_os() { echo darwin; }
+  id() { echo operator; }
+  lan_interface() { echo en0; }
+  install_binary() { :; }
+  ask_public_zone() { exit 31; }
+  prepare_colima() { exit 32; }
+  install_native_macos() { exit 33; }
+  install_platform_daemon() { exit 34; }
+  install_vmnet() { exit 35; }
+  sudo() { exit 36; }
+  native() {
+    touch "$PLATFORM_LABEL.native.plist" "$MAC_HELPER" "$MAC_SUDOERS"
+    mkdir -p "$MAC_HELPER.s6"
+    touch "$MAC_HELPER.s6/s6-svscan"
+    chmod +x "$MAC_HELPER" "$MAC_HELPER.s6/s6-svscan"
+  }
+  platform() {
+    mkdir -p "$HOME/.config/self-host"
+    touch "$PLATFORM_LABEL.plist" "$HOME/.config/self-host/config.json"
+  }
+  vmnet() {
+    mkdir -p "$SOCKET_VMNET_PREFIX/bin"
+    touch "$VMNET_LABEL.plist" "$SOCKET_VMNET_PREFIX/bin/socket_vmnet"
+    chmod +x "$SOCKET_VMNET_PREFIX/bin/socket_vmnet"
+  }
+`;
+
+test("a Mac install interrupted after Colima resumes without replacing the existing runtime", t => {
+  const result = installer(t, macInstall + `
+    touch "$COLIMA_LABEL.plist"
+    ask_public_zone() { :; }
+    sudo() { test "$*" = "launchctl print system/$COLIMA_LABEL"; }
+    wait_for_docker() { :; }
+    init_platform() { echo init; }
+    save_public_zone() { :; }
+    configure_resolver() { :; }
+    trust_ca() { :; }
+    install_native_macos() { echo native; }
+    install_platform_daemon() { echo platform; }
+    install_vmnet() { echo vmnet; }
     main snapshot
-    test ! -e unused
-  `, { HATAGO_DATA_DIR: "unused" });
+  `, { HATAGO_RUNTIME: "colima" });
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /Existing Mac Host/);
+  assert.match(result.stdout, /init\nnative\nplatform\nvmnet\n/);
+});
+
+test("a Mac install interrupted before vmnet resumes only that step", t => {
+  const result = installer(t, macInstall + `
+    platform
+    native
+    install_vmnet() { echo "installed vmnet"; }
+    main snapshot
+  `);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /installed vmnet/);
+  assert.doesNotMatch(result.stdout, /Existing Mac Host/);
+});
+
+test("a Mac daemon plist alone cannot stand in for completed initialization", t => {
+  const result = installer(t, macInstall + `
+    native
+    vmnet
+    touch "$PLATFORM_LABEL.plist"
+    ask_public_zone() { :; }
+    prepare_macos_platform() { echo "initializing"; }
+    main snapshot
+  `);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /initializing/);
+});
+
+test("complete Mac upgrades preserve the helper and s6 unless explicitly requested", t => {
+  const f = fixture(t);
+  f.artifact(targets[2]);
+  for (const [settings, refresh] of [
+    [{}, false],
+    [{ HATAGO_UPDATE_MACOS_HELPER: "1" }, true],
+    [{ SELF_HOST_UPDATE_MACOS_HELPER: "1" }, true],
+    [{ HATAGO_UPDATE_MACOS_HELPER: "", SELF_HOST_UPDATE_MACOS_HELPER: "1" }, false],
+  ]) {
+    const result = installer(t, macInstall + `
+      platform
+      native
+      vmnet
+      tmpdir="$PWD/release"
+      cp -R "$RELEASE" "$tmpdir"
+      printf 'target aarch64-apple-darwin\\nprefix %s.s6\\n' "$MAC_HELPER" > "$tmpdir/s6/versions.txt"
+      check_native_macos_directory() { :; }
+      install_binary() { install_bundled_s6 aarch64-apple-darwin; }
+      sudo() {
+        case "$1" in
+          install) echo "install \${!#}" ;;
+          mv) echo "replace $4" ;;
+          *) exit 37 ;;
+        esac
+      }
+      main snapshot
+    `, { ...settings, RELEASE: join(f.prebuilt, targets[2]) });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Existing Mac Host/);
+    if (refresh) {
+      for (const tool of tools(targets[2])) assert.ok(result.stdout.includes(`/helper.s6/${tool}\n`));
+      assert.match(result.stdout, /install .*\/helper\.new\nreplace .*\/helper\n/);
+      assert.match(result.stdout, /grant Full Disk Access/);
+    } else {
+      assert.doesNotMatch(result.stdout, /^(install|replace) /m);
+      assert.match(result.stdout, /HATAGO_UPDATE_MACOS_HELPER=1/);
+    }
+  }
+});
+
+test("Linux upgrades name skipped settings without printing their values", t => {
+  for (const prefix of ["HATAGO_", "SELF_HOST_"]) {
+    const settings = ["PUBLIC_ZONE", "ACME_EMAIL", "DESEC_TOKEN_FILE", "DNS", "IP"].map(key => prefix + key);
+    const result = installer(t, `
+      detect_os() { echo linux; }
+      install_binary() { :; }
+      adopt_services() { :; }
+      unit_exists() { return 0; }
+      main snapshot
+    `, Object.fromEntries(settings.map(key => [key, "private-value"])));
+    assert.equal(result.status, 0, result.stderr);
+    for (const key of settings) assert.ok(result.stderr.includes(`Skipped ${key} `));
+    assert.doesNotMatch(result.stderr, /private-value/);
+  }
 });
 
 test("Mac cleanup honors empty safety flags and refuses ambiguous plists and default roots", t => {

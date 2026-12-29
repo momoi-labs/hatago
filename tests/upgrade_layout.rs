@@ -192,3 +192,27 @@ fn native_state_and_primary_unit_decide_the_physical_tree() {
         }
     }
 }
+
+#[test]
+fn native_discovery_ignores_masks_and_recognizes_linked_units() {
+    let home = Home::new();
+    let lib = home.0.join("var/lib");
+    let units = home.0.join("etc/systemd/system");
+    fs::create_dir_all(&units).unwrap();
+    let legacy = units.join("self-host-native.service");
+    let preferred = units.join("hatago-native.service");
+    symlink("/dev/null", &legacy).unwrap();
+    symlink("self-host-native.service", &preferred).unwrap();
+    assert_eq!(native_root(&lib, &units).unwrap(), lib.join("hatago"));
+    fs::remove_file(&legacy).unwrap();
+    let linked = home.0.join("self-host-native.service");
+    fs::write(&linked, "unit").unwrap();
+    symlink(&linked, &legacy).unwrap();
+    assert_eq!(native_root(&lib, &units).unwrap(), lib.join("self-host"));
+    fs::remove_file(&preferred).unwrap();
+    symlink("/dev/null", &preferred).unwrap();
+    assert_eq!(native_root(&lib, &units).unwrap(), lib.join("self-host"));
+    fs::remove_file(&linked).unwrap();
+    assert!(native_root(&lib, &units).is_err());
+    assert!(!lib.exists());
+}

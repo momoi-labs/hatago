@@ -205,17 +205,15 @@ pub fn install(suffix: &str, host_ip: &str) -> anyhow::Result<()> {
 const INSTALL_SCRIPT: &str = r#"set -eu
 cd /etc/systemd/system
 test ! -L "$2"
-action=start
 if ! cmp -s -- "$1" "$2"; then
     install -m 644 -- "$1" "$2"
-    action=restart
 fi
 if [ ! -e "$3" ] && [ ! -L "$3" ]; then
     ln -s -- "$2" "$3"
 fi
 systemctl daemon-reload
 systemctl enable "$2"
-systemctl "$action" "$2""#;
+systemctl restart "$2""#;
 
 #[cfg(target_os = "macos")]
 pub fn install(suffix: &str, _host_ip: &str) -> anyhow::Result<()> {
@@ -321,6 +319,37 @@ fn dns_adopts_a_managed_primary_without_claiming_unrelated_units() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn setup_restarts_the_dns_oneshot_even_when_the_unit_is_unchanged() {
+        let dir = std::env::temp_dir().join(format!("hatago-dns-{:032x}", rand::random::<u128>()));
+        std::fs::create_dir(&dir).unwrap();
+        let unit = "hatago-dns.service";
+        std::fs::write(dir.join(unit), "unchanged").unwrap();
+        let body = INSTALL_SCRIPT
+            .strip_prefix("set -eu\ncd /etc/systemd/system\n")
+            .unwrap();
+        let script = format!("set -eu\nsystemctl() {{ echo \"$*\"; }}\n{body}");
+        let output = std::process::Command::new("sh")
+            .current_dir(&dir)
+            .args([
+                "-c",
+                &script,
+                "setup-dns",
+                unit,
+                unit,
+                "self-host-dns.service",
+            ])
+            .output()
+            .unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(output.status.success());
+        assert_eq!(
+            output.stdout,
+            b"daemon-reload\nenable hatago-dns.service\nrestart hatago-dns.service\n"
+        );
+    }
 
     #[test]
     fn rejects_values_that_could_inject_systemd_directives() {
