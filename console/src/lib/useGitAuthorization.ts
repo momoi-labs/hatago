@@ -27,7 +27,7 @@ export function useGitAuthorization(onComplete: (result: AuthorizationResult) =>
       origin: window.location.origin,
       target: window,
       openPopup: () => {
-        const popup = window.open("about:blank", `self-host-git-${crypto.randomUUID()}`, "popup,width=760,height=800");
+        const popup = window.open("about:blank", `hatago-git-${crypto.randomUUID()}`, "popup,width=760,height=800");
         if (popup) {
           popup.document.title = "Connect Git";
           const message = popup.document.createElement("p");

@@ -163,7 +163,7 @@ export function App() {
       failing={failing}
       onOpenFailing={(id) => go({ view: "app", id })}
       onOpenQuickSwitcher={() => setQuickOpen(true)}
-      version={import.meta.env.SELF_HOST_BUILD}
+      version={import.meta.env.HATAGO_BUILD}
       overview={{
         href: "/console/",
         active: !settingsOpen && pageView.view === "overview",

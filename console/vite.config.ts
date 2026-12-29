@@ -26,7 +26,7 @@ const build = tag ?? (commit ? `snapshot · ${commit}` : "snapshot");
 export default defineConfig({
   base: "/console/",
   define: {
-    "import.meta.env.SELF_HOST_BUILD": JSON.stringify(build),
+    "import.meta.env.HATAGO_BUILD": JSON.stringify(build),
   },
   plugins: [react()],
   build: {
@@ -41,7 +41,7 @@ export default defineConfig({
     },
   },
   server: {
-    // `npm run dev` talks to a `self-host serve` on the default port, so the
+    // `npm run dev` talks to a `hatago serve` on the default port, so the
     // console can be developed against real applications.
     proxy: Object.fromEntries(
       [

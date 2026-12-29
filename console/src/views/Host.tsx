@@ -22,7 +22,7 @@ export function Host({ onOpenSettings }: { onOpenSettings: () => void }) {
   const screen = host?.screen.supported && host.screen.allowed ? host.screen : null;
 
   function openScreen() {
-    window.open("/console/#host-screen", "self-host-host-screen", "popup,width=1440,height=900");
+    window.open("/console/#host-screen", "hatago-host-screen", "popup,width=1440,height=900");
   }
 
   return (
