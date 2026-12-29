@@ -1,5 +1,5 @@
 {
-  "name": "self-host-console",
+  "name": "hatago-console",
   "private": true,
   "type": "module",
   "scripts": {

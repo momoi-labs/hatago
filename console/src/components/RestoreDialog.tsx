@@ -71,7 +71,7 @@ export function RestoreDialog({ open, sources, onClose, onRestoring }: {
               </Select>
             </FormField> : null}
             <FormField id="restore-name" label="New server name" value={name} required disabled={busy}
-              hint={`self-host creates a new server with the databases, roles and passwords ${source ? source.name : "the source"} had, and opens it. ${source ? source.name : "The source"} stays unchanged and keeps running.`}
+              hint={`hatago creates a new server with the databases, roles and passwords ${source ? source.name : "the source"} had, and opens it. ${source ? source.name : "The source"} stays unchanged and keeps running.`}
               onChange={(event) => setName(event.target.value)} />
             <RadioGroup label="Restore to" value={target} disabled={busy} onValueChange={setTarget}>
               <RadioGroupItem value="latest" label="The latest state" description="Everything the bucket has, up to the last minute." />

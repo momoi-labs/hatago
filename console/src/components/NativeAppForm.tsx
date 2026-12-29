@@ -165,7 +165,7 @@ export function NativeAppForm({ app, onSubmit, onCancel, onReload, definition }:
           </FormField>}
           <FormField id="native-directory" label="Working directory" value={fields.workingDir} onChange={(event) => change("workingDir", event.target.value)} disabled={saving} placeholder={gitSource ? "Repository context" : "Application home"} hint={gitSource ? "Relative to the repository context." : "Relative to the app home. Setup can create it."} />
           {!fields.web && !gitSource ? (
-            <FormField id="native-replicas" label="Replicas" type="number" min={1} max={64} step={1} value={fields.replicas} onChange={(event) => change("replicas", event.target.value)} disabled={saving} hint="Parallel slots, 1 to 64. Slot 2 and up run in slots/<n> with their own SELF_HOST_SLOT." />
+            <FormField id="native-replicas" label="Replicas" type="number" min={1} max={64} step={1} value={fields.replicas} onChange={(event) => change("replicas", event.target.value)} disabled={saving} hint="Parallel slots, 1 to 64. Slot 2 and up run in slots/<n> with their own HATAGO_SLOT." />
           ) : null}
         </Step>
         {capabilities?.resource_limits ? <Step title="Resource limits">

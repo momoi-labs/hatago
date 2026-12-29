@@ -17,6 +17,7 @@ import { formatBytes } from "../lib/format.js";
 import { countOf, isApplication } from "../lib/overview.js";
 import { isPublished } from "../lib/routes.js";
 import { statusLabel, statusTone } from "../lib/status.js";
+import { readStored, writeStored } from "../lib/storageCompat.js";
 import { waitForTask } from "../lib/tasks.js";
 import type { App, Metrics } from "../lib/types.js";
 import { fetchEvents } from "../lib/useEvents.js";
@@ -27,14 +28,10 @@ type ViewMode = "cards" | "table";
 type SortField = "name" | "status" | "cpu" | "memory";
 type SortDir = "asc" | "desc";
 
-const VIEW_STORAGE_KEY = "self-host:apps-view";
+const VIEW_STORAGE_NAME = "apps-view";
 
 function loadViewMode(): ViewMode {
-  try {
-    return localStorage.getItem(VIEW_STORAGE_KEY) === "table" ? "table" : "cards";
-  } catch {
-    return "cards";
-  }
+  return readStored(VIEW_STORAGE_NAME, (raw) => raw === "table" || raw === "cards" ? raw : undefined) ?? "cards";
 }
 
 function sourceOf(app: App): string {
@@ -126,7 +123,7 @@ export function Apps({ apps, ready, metrics, reload, query, status, onFiltersCha
 
   const setView = (next: ViewMode) => {
     setViewMode(next);
-    try { localStorage.setItem(VIEW_STORAGE_KEY, next); } catch { /* ignore */ }
+    writeStored(VIEW_STORAGE_NAME, next);
   };
 
   const toggleSort = (field: SortField) => {

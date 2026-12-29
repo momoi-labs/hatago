@@ -169,7 +169,7 @@ export function WizardCard({
 
         <div className="wizard-meta">
           <ThemeSelector theme={theme} onChange={setTheme} />
-          <span className="t-metadata muted mono">{import.meta.env.SELF_HOST_BUILD}</span>
+          <span className="t-metadata muted mono">{import.meta.env.HATAGO_BUILD}</span>
         </div>
       </div>
     </main>

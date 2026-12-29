@@ -265,11 +265,11 @@ function Login() {
             <summary>{recoveryMode ? "How to get a setup key?" : "How to get the Platform key?"}</summary>
             <div className="wizard-disclosure-body">
               {recoveryMode ? (
-                <CopyField text="self-host account recover" label="Copy account recover command" />
+                <CopyField text="hatago account recover" label="Copy account recover command" />
               ) : (
                 <>
-                  <CopyField text="self-host init --show-key" label="Copy show-key command" />
-                  <CopyField text="self-host account recover" label="Copy account recover command" />
+                  <CopyField text="hatago init --show-key" label="Copy show-key command" />
+                  <CopyField text="hatago account recover" label="Copy account recover command" />
                 </>
               )}
             </div>
@@ -377,7 +377,7 @@ function Login() {
             {cliKey ? (
               <>
                 <CopyField text={cliKey} label="Copy CLI key" />
-                <CopyField text="self-host account use-key" label="Copy use-key command" />
+                <CopyField text="hatago account use-key" label="Copy use-key command" />
               </>
             ) : null}
           </div>

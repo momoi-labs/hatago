@@ -3,6 +3,14 @@ import { Alert, AlertDescription, Button, SettingsSwitchLabel, Spinner, Switch }
 
 import { Icon } from "./components/Icon.js";
 import { CopyField, WizardCard } from "./components/OnboardingWizard.js";
+import {
+  dnsCommand,
+  installLocalCommand,
+  installReleaseCommand,
+  trustCliCommand,
+  trustNativeCommand,
+  type SetupPlatform,
+} from "./lib/setupCommands.js";
 import "./console.css";
 
 type SetupInfo = {
@@ -16,10 +24,9 @@ type SetupInfo = {
   binary_sha256?: string | null;
 };
 
-type Platform = "macos" | "linux";
 type InstallSource = "release" | "local";
 
-function detectPlatform(): Platform {
+function detectPlatform(): SetupPlatform {
   if (typeof navigator === "undefined") return "macos";
   const hint = `${navigator.platform ?? ""} ${navigator.userAgent ?? ""}`.toLowerCase();
   return hint.includes("linux") && !hint.includes("mac") ? "linux" : "macos";
@@ -56,15 +63,11 @@ function normalizedArch(arch?: string | null): string | null {
   return lower;
 }
 
-function quote(value: string): string {
-  return `'${value.replaceAll("'", "'\"'\"'")}'`;
-}
-
 export function DeviceSetup() {
   const [info, setInfo] = useState<SetupInfo | null>(null);
   const [error, setError] = useState(false);
   const [step, setStep] = useState<1 | 2>(1);
-  const [platform, setPlatform] = useState<Platform>(detectPlatform);
+  const [platform, setPlatform] = useState<SetupPlatform>(detectPlatform);
   const [useCli, setUseCli] = useState(true);
   const [installOpen, setInstallOpen] = useState(false);
   const [installSource, setInstallSource] = useState<InstallSource>("release");
@@ -94,18 +97,10 @@ export function DeviceSetup() {
     if (!canInstallLocal && installSource === "local") setInstallSource("release");
   }, [canInstallLocal, installSource]);
 
-  const dnsCommand = info && dnsSuffix
-    ? platform === "macos"
-      ? `sudo mkdir -p /etc/resolver && printf 'nameserver %s\\n' ${quote(ip)} | sudo tee ${quote(`/etc/resolver/${dnsSuffix}`)} && sudo dscacheutil -flushcache`
-      : `([ "$(systemctl --version 2>/dev/null | awk 'NR==1 {print int($2)}')" -ge 258 ] 2>/dev/null || { printf 'Requires systemd 258+; point %s to %s in your router or DNS resolver.\\n' ${quote(`~${dnsSuffix}`)} ${quote(ip)} >&2; exit 1; }; sudo mkdir -p /etc/systemd/dns-delegate.d && printf '[Delegate]\\nDNS=%s\\nDomains=~%s\\nDefaultRoute=no\\n' ${quote(ip)} ${quote(dnsSuffix)} | sudo tee ${quote(`/etc/systemd/dns-delegate.d/self-host-${dnsSuffix}.dns-delegate`)} >/dev/null && sudo systemctl reload-or-restart systemd-resolved)`
-    : "";
-
-  const installReleaseCmd = `curl -fsSL https://raw.githubusercontent.com/momoi-labs/self-host/main/install.sh | SELF_HOST_BINARY_ONLY=1 bash -s -- ${quote(versionTag)}`;
-  const checksumTool = platform === "linux" ? "sha256sum -c -" : "shasum -a 256 -c -";
-  const binaryUrl = `http://${originHost}/setup/binary`;
-  const caUrl = `http://${originHost}/setup/ca.pem`;
+  const dnsCmd = info && dnsSuffix ? dnsCommand(platform, ip, dnsSuffix) : "";
+  const installReleaseCmd = installReleaseCommand(versionTag);
   const installLocalCmd = binarySha256 && hostArch
-    ? `([ "$(uname -m | sed 's/aarch64/arm64/; s/amd64/x86_64/')" = ${quote(hostArch)} ] || { echo 'Architecture mismatch' >&2; exit 1; }; d=$(mktemp -d) || exit 1; trap 'rm -rf "$d"' EXIT; curl -fsSL ${quote(binaryUrl)} -o "$d/self-host" && printf '%s  %s\\n' ${quote(binarySha256)} "$d/self-host" | ${checksumTool} && sudo install -d -m 755 /usr/local/bin && sudo install -m 755 "$d/self-host" /usr/local/bin/self-host)`
+    ? installLocalCommand(platform, `http://${originHost}/setup/binary`, binarySha256, hostArch)
     : "";
 
   const consoleOrigin = (() => {
@@ -124,14 +119,9 @@ export function DeviceSetup() {
       : info!.console_hostname
     : "";
 
-  const trustCliCmd = info && fingerprint
-    ? `self-host trust-ca --from ${quote(trustFrom)} --fingerprint ${quote(fingerprint)}`
-    : "";
-
+  const trustCliCmd = info && fingerprint ? trustCliCommand(trustFrom, fingerprint) : "";
   const trustNativeCmd = fingerprint
-    ? platform === "macos"
-      ? `(d=$(mktemp -d) || exit 1; trap 'rm -rf "$d"' EXIT; curl -fsSL ${quote(caUrl)} -o "$d/raw.pem" && openssl x509 -in "$d/raw.pem" -out "$d/ca.pem" && [ "$(openssl x509 -in "$d/ca.pem" -noout -fingerprint -sha256 | sed 's/.*=//')" = ${quote(fingerprint)} ] && sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$d/ca.pem")`
-      : `(d=$(mktemp -d) || exit 1; trap 'rm -rf "$d"' EXIT; curl -fsSL ${quote(caUrl)} -o "$d/raw.pem" && openssl x509 -in "$d/raw.pem" -out "$d/ca.pem" && [ "$(openssl x509 -in "$d/ca.pem" -noout -fingerprint -sha256 | sed 's/.*=//')" = ${quote(fingerprint)} ] && if [ -f /etc/arch-release ]; then sudo trust anchor --store "$d/ca.pem"; elif command -v update-ca-trust >/dev/null 2>&1; then sudo cp "$d/ca.pem" /etc/pki/ca-trust/source/anchors/self-host.crt && sudo update-ca-trust; else sudo cp "$d/ca.pem" /usr/local/share/ca-certificates/self-host.crt && sudo update-ca-certificates; fi)`
+    ? trustNativeCommand(platform, `http://${originHost}/setup/ca.pem`, fingerprint)
     : "";
 
   const httpsUrl = consoleOrigin ? `${consoleOrigin}/console/login.html?wizard=device` : "#";
@@ -204,18 +194,18 @@ export function DeviceSetup() {
               {platform === "linux" ? <span className="wizard-choice-check" aria-hidden="true"><Icon name="check" size="sm" /></span> : null}
             </button>
           </div>
-          <CopyField text={dnsCommand} label="Copy DNS command" />
+          <CopyField text={dnsCmd} label="Copy DNS command" />
         </>
       ) : (
         <>
           <div className="wizard-group">
             <div className="wizard-row">
-              <span className="wizard-row-label">Use self-host CLI</span>
+              <span className="wizard-row-label">Use hatago CLI</span>
               <div className="wizard-switch-cell">
                 <SettingsSwitchLabel checked={useCli} onLabel="On" offLabel="Off" />
                 <Switch
                   id="setup-use-cli"
-                  aria-label="Use self-host CLI"
+                  aria-label="Use hatago CLI"
                   checked={useCli}
                   onCheckedChange={(checked) => {
                     const next = checked === true;
