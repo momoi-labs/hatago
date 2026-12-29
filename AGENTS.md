@@ -2,6 +2,8 @@
 
 Super easy home lab PaaS for a LAN Host.
 
+Read `STRATEGY.md` before changing product behavior or UI.
+
 ## Language
 
 **All repository docs, GitHub issues, and pull requests must be written in English** (the project will be open-sourced). Domain terms follow `CONTEXT.md`.
