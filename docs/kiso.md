@@ -47,6 +47,7 @@ rules. All entry points use it.
 | `LogPane`, `Logs`, `useToast` | Logs and action feedback |
 | `PrivateAccessField`, `DatabaseConnections` | Application access grants and managed database connections |
 | `DatabaseBackups` | A managed database server's backups: on or off, days to keep, the repository's backups, restore to a new server and verification |
+| `useConsoleWidth` in `console/src/lib/viewportWidth.ts` | The saved console width, shared by the Display setting and the Changed filter |
 | `StatusFilter` | The segmented All, Running, Failed, Stopped filter on a workload list |
 | `WorkloadCells` | `Usage` and `Activity` table cells for a workload row, shared by Apps and Machines |
 | `RestoreDialog` | Restores a server's backups into a new server. The Backups tab opens it for one server, and the Databases list lets the Operator pick the source |
@@ -100,15 +101,25 @@ Other components above live in `console/src/components/`.
   `console/tests/appearance.test.mjs` records the selected values.
 - Default to light. A saved light, dark or system selection takes precedence
   before first paint. System removes `data-theme` and follows the OS.
-- Use the Aresta visual style, accent and neutral (`data-visual-style="aresta"`,
-  `data-accent="aresta"`, `data-neutral="aresta"`), the accent as primary, Inter,
-  mono technical text, flat controls, segmented progress, no panel labels,
-  the default shell with automatic outer chrome, surface chrome tone, a
-  separate brand bar with no brand stripe, a default-size header, full page
-  width and start alignment inside a centered 1380px outer console frame with
-  sharp vertical borders and subtle diagonal-hatch side gutters on wide
-  viewports. The console uses the default header variant. Login and setup keep
-  the floating header, because they have no sidebar.
+- Use the Aresta visual style (`data-visual-style="aresta"`) with the `snes`
+  neutral and the `noren` accent (`data-neutral="snes"`,
+  `data-accent="noren"`): warm linen and cedar in light, warm charcoal and
+  steel-indigo in dark. Light mode has no pure white canvas and no pale-blue
+  tint. The browser `theme-color` is `#e8e5db` in light and `#292824` in dark.
+- Use the accent as primary, Inter, mono technical text, flat controls,
+  segmented progress, no panel labels, the default shell with automatic outer
+  chrome, surface chrome tone, a separate brand bar with no brand stripe, a
+  default-size header, full page width and start alignment. The console uses
+  the default header variant. Login and setup keep the floating header,
+  because they have no sidebar.
+- The console frame has sharp vertical borders on a flat `--color-surface`
+  backdrop, with no hatch. Settings > General > Display sets its width, and
+  `data-console-width` on `<html>` carries the choice: `auto` (default) is
+  `clamp(1380px, 75vw, 2880px)`, `50` is 1380px, `75` is
+  `max(1380px, 75vw)` and `100` fills the window with no side borders. The
+  borders also go away when the window is 1380px or narrower. The choice lives
+  in `localStorage` under `hatago-console-width`, applies at once with no Save
+  and is restored before first paint. Any value but `auto` counts as Changed.
 - The DNS suffix is the breadcrumb root and links to the console
   home. Without a suffix the root reads "Console". Below 700px the
   breadcrumb shows only the current page. The lockup stands alone, with no
@@ -283,7 +294,7 @@ These map the existing screens. They do not certify a full contract audit.
 | Where | Kiso rule | Console rule | Why |
 | --- | --- | --- | --- |
 | `.list-filters` below 560px, `console.css` | The search and the select each take a full row. | The search and the select share one 36px row. Clear filters wraps to a second row. | The Operator compares every list with the Kiso CRUD list, whose filter row is one line at 390px. |
-| `#root > .app-shell`, `console.css` | The shell spans the full viewport width. | Centers the shell at 1380px with sharp outer vertical borders and subtle diagonal-hatch side gutters on wider screens, keeping every inner page left-aligned under the breadcrumb. | Prevents tables and forms from sprawling on ultrawide monitors while keeping a single left axis across Overview, Lists, Create and Settings screens. |
+| `#root > .app-shell`, `console.css` | The shell spans the full viewport width. | Centers the shell at the width chosen in Settings > General > Display (`Auto` by default) with sharp outer vertical borders on a flat `--color-surface` backdrop, keeping every inner page left-aligned under the breadcrumb. | Prevents tables and forms from sprawling on ultrawide monitors while letting the Operator pick the density, and keeps a single left axis across Overview, Lists, Create and Settings screens. |
 
 Existing contract gaps are not approved exceptions.
 

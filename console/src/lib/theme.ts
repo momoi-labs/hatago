@@ -23,7 +23,7 @@ export function currentTheme(): string {
  * light-dark(), so `color-scheme` on :root already follows the OS. Only an
  * explicit choice narrows it.
  */
-const themeColors = { light: "#ffffff", dark: "#1e1e1e" };
+const themeColors = { light: "#e8e5db", dark: "#292824" };
 
 export function applyTheme(theme: string): void {
   if (theme === "system") delete document.documentElement.dataset.theme;
