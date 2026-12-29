@@ -233,7 +233,7 @@ pub fn print_bootstrap_instructions(result: &BootstrapResult) {
         println!();
         println!("The Platform is configured and its state is saved. DNS, the Operator API");
         println!("and the console work without Docker. Install or start Docker, then run");
-        println!("'self-host init' again to bring up HTTPS and deploy Applications.");
+        println!("'hatago init' again to bring up HTTPS and deploy Applications.");
         println!();
     }
 
@@ -242,7 +242,7 @@ pub fn print_bootstrap_instructions(result: &BootstrapResult) {
     for address in &result.host_addresses {
         println!("  DNS server: {address} (port 53)");
     }
-    println!("  Start 'self-host serve' before configuring or checking DNS.");
+    println!("  Start 'hatago serve' before configuring or checking DNS.");
     println!();
     println!("Applications will be reachable at:");
     println!("  https://<name>.{}", result.dns_suffix);
@@ -269,7 +269,7 @@ pub fn print_bootstrap_instructions(result: &BootstrapResult) {
             println!();
             println!("  Set up another Linux/macOS machine:");
             println!(
-                "  curl -fsSL https://raw.githubusercontent.com/momoi-labs/self-host/main/install.sh | bash && self-host trust-ca --from console.{} --fingerprint '{}'",
+                "  curl -fsSL https://raw.githubusercontent.com/momoi-labs/self-host/main/install.sh | HATAGO_BINARY_ONLY=1 bash && hatago trust-ca --from console.{} --fingerprint '{}'",
                 result.dns_suffix, fingerprint
             );
         }
@@ -290,17 +290,17 @@ pub fn print_bootstrap_instructions(result: &BootstrapResult) {
             "  Arch/p11-kit: sudo trust anchor --store {}",
             ca_path.display()
         );
-        println!("  This Host: self-host trust-ca");
+        println!("  This Host: hatago trust-ca");
         println!("  Transfer only ca.pem to Consumers. Never transfer a private key.");
         println!();
     }
 
     println!("--- Host DNS Setup ---");
     if cfg!(target_os = "linux") {
-        println!("  self-host setup-dns");
+        println!("  hatago setup-dns");
         println!("  Configures persistent Host DNS on Linux with systemd-resolved.");
     } else if cfg!(target_os = "macos") {
-        println!("  self-host setup-dns");
+        println!("  hatago setup-dns");
         println!("  Configures persistent Host DNS through /etc/resolver.");
     }
     println!();
@@ -317,7 +317,7 @@ pub fn print_bootstrap_instructions(result: &BootstrapResult) {
         result.dns_suffix
     );
     println!();
-    println!("Start the daemon with: self-host serve");
+    println!("Start the daemon with: hatago serve");
 }
 
 #[derive(Debug)]
@@ -369,7 +369,7 @@ impl std::fmt::Display for BootstrapError {
             BootstrapError::AlreadyInitialized => {
                 write!(
                     f,
-                    "already initialized. Use 'self-host serve' to start the daemon"
+                    "already initialized. Use 'hatago serve' to start the daemon"
                 )
             }
             BootstrapError::ConfigWrite(msg) => write!(f, "failed to write DNS config: {msg}"),
@@ -380,15 +380,15 @@ impl std::fmt::Display for BootstrapError {
                 configured,
             } => write!(
                 f,
-                "Platform already uses DNS Suffix '{configured}', not '{requested}'; retry with '--dns {configured}' or run 'self-host reset'"
+                "Platform already uses DNS Suffix '{configured}', not '{requested}'; retry with '--dns {configured}' or run 'hatago reset'"
             ),
             BootstrapError::ConfigurationMismatch(msg) => write!(
                 f,
-                "Platform configuration does not match persisted state: {msg}; run 'self-host reset' to rebuild it"
+                "Platform configuration does not match persisted state: {msg}; run 'hatago reset' to rebuild it"
             ),
             BootstrapError::ExistingConfiguration => write!(
                 f,
-                "Platform configuration exists but its state store is unavailable; start the existing Platform or run 'self-host reset'"
+                "Platform configuration exists but its state store is unavailable; start the existing Platform or run 'hatago reset'"
             ),
             BootstrapError::HostIpDetection(msg) => {
                 write!(f, "failed to detect the Host LAN address: {msg}")

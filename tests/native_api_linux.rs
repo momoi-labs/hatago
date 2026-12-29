@@ -10,13 +10,13 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use self_host::audit::Event;
-use self_host::file_store::FileStateStore;
-use self_host::native::lifecycle::{NativeRuntime, S6Runtime};
-use self_host::native::supervision::Supervisor;
-use self_host::native::{AccountName, CgroupRoot, identity};
-use self_host::routes::FakeRoutes;
-use self_host::store::StateStore;
+use hatago::audit::Event;
+use hatago::file_store::FileStateStore;
+use hatago::native::lifecycle::{NativeRuntime, S6Runtime};
+use hatago::native::supervision::Supervisor;
+use hatago::native::{AccountName, CgroupRoot, identity};
+use hatago::routes::FakeRoutes;
+use hatago::store::StateStore;
 use serde_json::{Value, json};
 
 #[path = "support/git_http.rs"]
@@ -51,10 +51,10 @@ impl Fixture {
         fs::set_permissions(&supervision, fs::Permissions::from_mode(0o700)).unwrap();
         fs::create_dir(supervision.join("services")).unwrap();
         let binary = root.join("self-host");
-        fs::copy(env!("CARGO_BIN_EXE_self-host"), &binary).unwrap();
+        fs::copy(env!("CARGO_BIN_EXE_hatago"), &binary).unwrap();
         fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).unwrap();
         let build_binary = root.join("native-source-build");
-        fs::copy(env!("CARGO_BIN_EXE_self-host"), &build_binary).unwrap();
+        fs::copy(env!("CARGO_BIN_EXE_hatago"), &build_binary).unwrap();
         fs::set_permissions(&build_binary, fs::Permissions::from_mode(0o755)).unwrap();
         let setcap = Command::new("setcap")
             .args(["cap_net_bind_service=+ep", binary.to_str().unwrap()])
@@ -121,11 +121,11 @@ impl Fixture {
             server.abort();
             let _ = server.await;
         }
-        let app = self_host::boot_app_with_native_runtime(
+        let app = hatago::boot_app_with_native_runtime(
             self.store.clone(),
-            Arc::new(self_host::docker::FakeDocker::new()),
+            Arc::new(hatago::docker::FakeDocker::new()),
             self.routes.clone(),
-            self_host::metrics::Metrics::new(),
+            hatago::metrics::Metrics::new(),
             self.runtime.clone(),
         )
         .await;
@@ -253,7 +253,7 @@ impl Drop for Fixture {
                 let _ = supervisor.remove(id, Duration::from_secs(10));
             }
             if let Ok(supervisor) = &supervisor {
-                let builder = self_host::native::git::build_id(id);
+                let builder = hatago::native::git::build_id(id);
                 if supervisor.exists(&builder).unwrap_or(false) {
                     let _ = supervisor.remove(&builder, Duration::from_secs(10));
                 }
@@ -266,7 +266,7 @@ impl Drop for Fixture {
             .status();
         let _ = self.scanner.wait();
         let _ = fs::remove_dir(&self.cgroup);
-        if std::env::var_os("SELF_HOST_KEEP_NATIVE_FIXTURE").is_some() {
+        if hatago::compat::KEEP_NATIVE_FIXTURE.value_os().is_some() {
             eprintln!("Native fixture data retained at {}", self.root.display());
         } else {
             let _ = fs::remove_dir_all(&self.root);
@@ -411,19 +411,19 @@ async fn api_lifecycle_keeps_identity_tasks_logs_intent_and_retained_data() {
         .insert_application(&interrupted)
         .await
         .unwrap();
-    let task = self_host::tasks::Task {
+    let task = hatago::tasks::Task {
         id: "synthetic-interrupted-native-task".into(),
         action: "restart".into(),
-        subject: self_host::audit::Subject::new("application", id, "synthetic-worker"),
+        subject: hatago::audit::Subject::new("application", id, "synthetic-worker"),
         api_name: None,
         status: "running".into(),
-        work: self_host::tasks::Work::RestartApplication {
+        work: hatago::tasks::Work::RestartApplication {
             id: id.into(),
             pull: false,
             slot: None,
         },
     };
-    self_host::collection::TASKS
+    hatago::collection::TASKS
         .replace_all(&fixture.store, std::slice::from_ref(&task))
         .await
         .unwrap();
@@ -477,7 +477,7 @@ async fn api_lifecycle_keeps_identity_tasks_logs_intent_and_retained_data() {
     assert_eq!(fixture.store.get_env(id, "HOME").await.unwrap(), None);
     let record = fixture.store.get_application(id).await.unwrap().unwrap();
     let account = match &record.runtime {
-        self_host::store::Runtime::Native(definition) => definition.account.clone(),
+        hatago::store::Runtime::Native(definition) => definition.account.clone(),
         _ => unreachable!(),
     };
     fixture
@@ -507,10 +507,10 @@ async fn api_lifecycle_keeps_identity_tasks_logs_intent_and_retained_data() {
 trait RuntimeAccount {
     fn runtime_account(&self) -> &str;
 }
-impl RuntimeAccount for self_host::store::ApplicationRecord {
+impl RuntimeAccount for hatago::store::ApplicationRecord {
     fn runtime_account(&self) -> &str {
         match &self.runtime {
-            self_host::store::Runtime::Native(definition) => &definition.account,
+            hatago::store::Runtime::Native(definition) => &definition.account,
             _ => unreachable!(),
         }
     }
@@ -520,7 +520,7 @@ impl RuntimeAccount for self_host::store::ApplicationRecord {
 #[ignore = "provisions accounts, cgroups and s6; root on disposable Linux"]
 async fn api_publishes_only_private_native_listener_and_fails_unsafe_startup() {
     let fixture = Fixture::new().await;
-    let port = self_host::ports::allocate(&BTreeSet::new()).unwrap();
+    let port = hatago::ports::allocate(&BTreeSet::new()).unwrap();
     let python = format!(
         "import http.server,os,pathlib; pathlib.Path('uid').write_text(str(os.getuid())); print('synthetic-web-log',flush=True); http.server.HTTPServer(('127.0.0.1',{port}),http.server.SimpleHTTPRequestHandler).serve_forever()"
     );
@@ -601,12 +601,12 @@ async fn api_publishes_only_private_native_listener_and_fails_unsafe_startup() {
 #[ignore = "provisions accounts, cgroups and s6; root on disposable Linux"]
 async fn api_requeues_unstarted_native_work_once() {
     let mut fixture = Fixture::new().await;
-    let pending = self_host::apps::prepare_deploy_native(
+    let pending = hatago::apps::prepare_deploy_native(
         &fixture.store,
         "queued-worker",
-        self_host::apps::DeployOptions {
-            runtime: Some(self_host::store::Runtime::Native(
-                self_host::store::NativeDefinition {
+        hatago::apps::DeployOptions {
+            runtime: Some(hatago::store::Runtime::Native(
+                hatago::store::NativeDefinition {
                     account: String::new(),
                     command: worker(),
                     build: vec![],
@@ -618,7 +618,7 @@ async fn api_requeues_unstarted_native_work_once() {
                     limits: Default::default(),
                 },
             )),
-            publication: Some(self_host::store::Publication::Unpublished),
+            publication: Some(hatago::store::Publication::Unpublished),
             ..Default::default()
         },
         vec![("SYNTHETIC".into(), "queued".into())],
@@ -631,17 +631,17 @@ async fn api_requeues_unstarted_native_work_once() {
         .lock()
         .unwrap()
         .push(pending.record.runtime_account().into());
-    let task = self_host::tasks::Task {
+    let task = hatago::tasks::Task {
         id: "synthetic-queued-native-task".into(),
         action: "create".into(),
-        subject: self_host::audit::Subject::new("application", &id, "queued-worker"),
+        subject: hatago::audit::Subject::new("application", &id, "queued-worker"),
         api_name: None,
         status: "pending".into(),
-        work: self_host::tasks::Work::DeployApplication {
+        work: hatago::tasks::Work::DeployApplication {
             pending: Box::new(pending),
         },
     };
-    self_host::collection::TASKS
+    hatago::collection::TASKS
         .replace_all(&fixture.store, std::slice::from_ref(&task))
         .await
         .unwrap();
@@ -1087,16 +1087,16 @@ async fn native_recipe_runs_once_non_root_preserves_stop_and_blocks_failed_setup
 
     // Simulate a preparation left behind when the API daemon died while s6
     // was down. Boot reconciliation must kill it before reporting stopped.
-    let mut orphan = self_host::native::launch(
+    let mut orphan = hatago::native::launch(
         &CgroupRoot::at(&fixture.cgroup).unwrap(),
-        &self_host::native::LaunchRequest {
+        &hatago::native::LaunchRequest {
             application_id: id.into(),
             account: AccountName::parse(&format!("sf-app-{id}")).unwrap(),
             command: vec!["/bin/sleep".into(), "300".into()],
             working_dir: home,
             environment: Vec::new(),
-            limits: self_host::native::ResourceLimits::NONE,
-            purpose: self_host::native::Purpose::Build,
+            limits: hatago::native::ResourceLimits::NONE,
+            purpose: hatago::native::Purpose::Build,
         },
     )
     .unwrap();

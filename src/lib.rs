@@ -25,6 +25,7 @@ pub mod bootstrap;
 pub mod certificates;
 pub mod collection;
 pub mod command_log;
+pub mod compat;
 pub mod compose_app;
 pub mod config;
 pub mod connectivity;
@@ -42,6 +43,7 @@ pub mod file_store;
 pub mod host;
 pub mod host_addresses;
 pub mod host_dns;
+pub mod host_layout;
 pub mod logging;
 pub mod mcp;
 pub mod metrics;
@@ -994,7 +996,7 @@ fn provider_callback_page(origin: &str, callback: &ProviderCallback) -> Response
     callback_html_response(
         StatusCode::OK,
         format!(
-            "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Git connection</title><p id=\"message\">Confirming with self-host. Keep this window open; it will close automatically.</p><script nonce=\"{nonce}\">(() => {{ const message = {payload}; const origin = {target_origin}; if (!window.opener) {{ document.getElementById('message').textContent = 'Open Git connections in self-host and try again.'; return; }} window.opener.postMessage(message, origin); }})();</script></html>"
+            "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Git connection</title><p id=\"message\">Confirming with hatago. Keep this window open; it will close automatically.</p><script nonce=\"{nonce}\">(() => {{ const message = {payload}; const origin = {target_origin}; if (!window.opener) {{ document.getElementById('message').textContent = 'Open Git connections in hatago and try again.'; return; }} window.opener.postMessage(message, origin); }})();</script></html>"
         ),
         &format!(
             "default-src 'none'; script-src 'nonce-{nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
@@ -1004,7 +1006,7 @@ fn provider_callback_page(origin: &str, callback: &ProviderCallback) -> Response
 
 fn denied_callback_page() -> Response {
     callback_html_response(StatusCode::BAD_REQUEST,
-        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Git connection</title><p>Git authorization could not be completed. Close this window and try again from self-host.</p></html>".into(),
+        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Git connection</title><p>Git authorization could not be completed. Close this window and try again from hatago.</p></html>".into(),
         "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 }
 
@@ -2691,6 +2693,9 @@ async fn set_env_record<S: StateStore>(
     if app.runtime.is_external() {
         return external_refusal("it has no Variables");
     }
+    if compat::generated(&body.key) {
+        return env_error_response(apps::EnvError::Reserved(body.key));
+    }
     if matches!(app.runtime, Runtime::Native(_))
         && let Err(error) =
             native::lifecycle::validate_new_environment(&[(body.key.clone(), body.value.clone())])
@@ -2782,6 +2787,7 @@ async fn unset_env_record<S: StateStore>(
 
 fn env_error_response(err: apps::EnvError) -> Response {
     let status = match &err {
+        apps::EnvError::Reserved(_) => StatusCode::BAD_REQUEST,
         apps::EnvError::NotFound(_) => StatusCode::NOT_FOUND,
         apps::EnvError::NotInitialized => StatusCode::PRECONDITION_FAILED,
         apps::EnvError::Docker(_) | apps::EnvError::Definition(_) | apps::EnvError::Store(_) => {
@@ -3717,13 +3723,13 @@ mod tests {
     use tower::ServiceExt;
 
     pub(super) fn ran_in_child_process() -> bool {
-        const CHILD: &str = "SELF_HOST_TEST_CHILD";
-        if std::env::var_os(CHILD).is_some() {
+        const CHILD: crate::compat::Names = crate::compat::TEST_CHILD;
+        if CHILD.value_os().is_some() {
             return false;
         }
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", std::thread::current().name().unwrap()])
-            .env(CHILD, "1")
+            .env(CHILD.0, "1")
             .status()
             .unwrap();
         assert!(status.success(), "child test failed: {status}");
@@ -6772,7 +6778,7 @@ mod deploy_path_tests {
         let parsed: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(parsed["name"], json!("api"));
         assert_eq!(parsed["hostname"], json!("api.home.lan"));
-        let image_tag = format!("self-host-{}:latest", parsed["id"].as_str().unwrap());
+        let image_tag = format!("hatago-{}:latest", parsed["id"].as_str().unwrap());
         assert_eq!(parsed["image"], json!(image_tag));
         assert_eq!(parsed["status"], json!("pending"));
 

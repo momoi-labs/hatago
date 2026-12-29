@@ -163,8 +163,8 @@ impl HelperRuntime {
         if bytes.len() as u64 > super::git::TRANSPORT_MAX {
             bail!("native request exceeds configured payload limit");
         }
-        host::protected(Path::new(HELPER))
-            .context("macOS native helper is not installed; rerun the self-host installer")?;
+        host::protected_executable(Path::new(HELPER))
+            .context("macOS native helper is not installed; rerun the hatago installer")?;
         let mut child = tokio::process::Command::new("/usr/bin/sudo")
             .args(["-n", HELPER, "native-control"])
             .env_clear()
@@ -375,7 +375,7 @@ pub async fn control() -> Result<()> {
     if std::env::args_os().count() != 2 || std::env::current_exe()? != Path::new(HELPER) {
         bail!("native-control requires the installed protected helper");
     }
-    host::protected(Path::new(HELPER))?;
+    host::protected_executable(Path::new(HELPER))?;
     host::protected(Path::new(ROOT))?;
     let mut bytes = Vec::new();
     tokio::time::timeout(
@@ -471,7 +471,7 @@ async fn write_reply(reply: &Reply) -> Result<()> {
 /// accounts, which needs the terminal's Full Disk Access.
 pub async fn uninstall() -> Result<()> {
     host::require_root()?;
-    host::protected(Path::new(HELPER))?;
+    host::protected_executable(Path::new(HELPER))?;
     let records = Path::new(ROOT).join("records");
     if records.exists() {
         host::protected(&records)?;

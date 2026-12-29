@@ -27,10 +27,12 @@ async fn main() -> anyhow::Result<()> {
                 .any(|c| matches!(c, std::path::Component::ParentDir)),
         "manifest must be under /var/lib"
     );
-    let url =
-        std::env::var("SELF_HOST_TEST_API").unwrap_or_else(|_| "http://127.0.0.1:3721".into());
-    let key = std::env::var("SELF_HOST_TEST_API_KEY")
-        .context("set the disposable daemon's SELF_HOST_TEST_API_KEY")?;
+    let url = hatago::compat::TEST_API
+        .value_str()?
+        .unwrap_or_else(|| "http://127.0.0.1:3721".into());
+    let key = hatago::compat::TEST_API_KEY
+        .value_str()?
+        .context("set the disposable daemon's HATAGO_TEST_API_KEY")?;
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let client = reqwest::Client::new();
     let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
@@ -130,7 +132,7 @@ async fn main() -> anyhow::Result<()> {
             .context("missing fixtures")?
         {
             let id = application["id"].as_str().context("missing fixture id")?;
-            self_host::native::account_name_for(id)?;
+            hatago::native::account_name_for(id)?;
             let running = application["running"]
                 .as_bool()
                 .context("missing intended state")?;

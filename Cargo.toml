@@ -1,7 +1,16 @@
 [package]
-name = "self-host"
+name = "hatago"
+default-run = "hatago"
 version = "0.31.0"
 edition = "2024"
+
+[[test]]
+name = "cli_logging"
+path = "tests/cli/logging.rs"
+
+[[test]]
+name = "cli_tls"
+path = "tests/cli/tls.rs"
 
 [dependencies]
 anyhow = "1"
@@ -37,7 +46,7 @@ rusqlite = { version = "0.40", features = ["bundled"] }
 rustls = { version = "0.23", default-features = false, features = ["tls12", "aws_lc_rs", "prefer-post-quantum"] }
 rustls-native-certs = "0.8"
 rustls-pemfile = "2"
-self-host-console-assets = { path = "crates/console-assets" }
+hatago-console-assets = { path = "crates/console-assets" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml = "0.9"

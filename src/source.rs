@@ -75,17 +75,41 @@ pub(crate) struct GitMetadata {
 }
 
 impl GitMetadata {
-    pub(super) fn build_args(&self) -> BTreeMap<String, String> {
-        let mut args = BTreeMap::new();
-        args.insert("SELF_HOST_GIT_COMMIT".into(), self.commit.clone());
-        if let Some(branch) = &self.branch {
-            args.insert("SELF_HOST_GIT_BRANCH".into(), branch.clone());
+    fn add_build_args(&self, args: &mut BTreeMap<String, String>) {
+        for (names, default) in crate::compat::GIT_METADATA.into_iter().zip([
+            Some(&self.commit),
+            self.branch.as_ref(),
+            self.tag.as_ref(),
+        ]) {
+            let value = names
+                .keys()
+                .into_iter()
+                .find_map(|key| args.get(key))
+                .or(default)
+                .cloned();
+            if let Some(value) = value {
+                for key in names.keys() {
+                    args.entry(key.into()).or_insert_with(|| value.clone());
+                }
+            }
         }
-        if let Some(tag) = &self.tag {
-            args.insert("SELF_HOST_GIT_TAG".into(), tag.clone());
-        }
-        args
     }
+}
+
+pub(crate) fn validate_new_args(
+    source: &GitSource,
+    saved: Option<&GitSource>,
+) -> Result<(), SourceError> {
+    for (key, value) in &source.build_args {
+        if crate::compat::generated(key)
+            && saved.and_then(|old| old.build_args.get(key)) != Some(value)
+        {
+            return Err(SourceError::Invalid(format!(
+                "reserved build argument '{key}'"
+            )));
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug)]
@@ -1051,8 +1075,8 @@ async fn build_dockerfile(
     let text = std::fs::read_to_string(&dockerfile)?;
     let base_images =
         dockerfile_policy(&text, source.strict_build, source.build_target.as_deref())?;
-    let mut build_args = metadata.build_args();
-    build_args.extend(source.build_args.clone());
+    let mut build_args = source.build_args.clone();
+    metadata.add_build_args(&mut build_args);
     let request = SourceBuild {
         context,
         dockerfile,

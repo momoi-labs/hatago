@@ -84,7 +84,7 @@ impl Config {
 
     pub fn load() -> anyhow::Result<Self> {
         let bytes =
-            std::fs::read(config_path()).context("read dns.json; run 'self-host init' first")?;
+            std::fs::read(config_path()).context("read dns.json; run 'hatago init' first")?;
         Self::from_json(&bytes)
     }
 

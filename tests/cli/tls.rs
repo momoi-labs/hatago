@@ -100,10 +100,12 @@ impl Host {
     }
 
     async fn run(&self, args: &[&str]) -> Output {
-        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_self-host"));
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_hatago"));
         command
             .args(args)
             .env("HOME", &self.home)
+            .env_remove("HATAGO_DATA_DIR")
+            .env_remove("SELF_HOST_DATA_DIR")
             .env("SSL_CERT_FILE", self.home.join("native.pem"))
             .env("SSL_CERT_DIR", self.home.join("empty-roots"))
             .env("NO_PROXY", "*")

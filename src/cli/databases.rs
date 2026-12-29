@@ -362,7 +362,7 @@ async fn settle(
         );
         anyhow::ensure!(
             status != "failed",
-            "the connection failed; 'self-host db show' and the console's Events say why"
+            "the connection failed; 'hatago db show' and the console's Events say why"
         );
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     }

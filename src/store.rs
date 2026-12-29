@@ -291,7 +291,7 @@ impl std::fmt::Display for StoreError {
             StoreError::Corrupt(path, msg) => write!(
                 f,
                 "{} is not valid Platform state: {msg}. Restore it from a backup, \
-                 or run 'self-host reset' to start over",
+                 or run 'hatago reset' to start over",
                 path.display()
             ),
             StoreError::UnsupportedVersion {
@@ -312,7 +312,7 @@ impl std::fmt::Display for StoreError {
             ),
             StoreError::Locked(path) => write!(
                 f,
-                "another self-host process already holds {}; stop it before starting a second one",
+                "another hatago process already holds {}; stop it before starting a second one",
                 path.display()
             ),
             StoreError::ReadOnly => write!(f, "this Platform state was opened for reading only"),

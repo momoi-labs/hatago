@@ -9,11 +9,11 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use self_host::audit::Event;
-use self_host::docker::CliDocker;
-use self_host::file_store::FileStateStore;
-use self_host::routes::FakeRoutes;
-use self_host::store::{ApplicationRecord, NetworkPolicy, StateStore};
+use hatago::audit::Event;
+use hatago::docker::CliDocker;
+use hatago::file_store::FileStateStore;
+use hatago::routes::FakeRoutes;
+use hatago::store::{ApplicationRecord, NetworkPolicy, StateStore};
 use serde_json::{Value, json};
 
 const DOCKERFILE: &str = "FROM alpine:3.21\nCOPY --chown=10001:10001 payload /payload\nUSER 10001:10001\nCMD [\"/bin/sh\",\"-c\",\"cat /payload; exec sleep 300\"]\n";
@@ -72,8 +72,11 @@ struct Fixture {
 impl Fixture {
     async fn new() -> Self {
         assert_eq!(
-            std::env::var("SELF_HOST_GIT_API_FIXTURE").as_deref(),
-            Ok("1"),
+            hatago::compat::GIT_API_FIXTURE
+                .value_str()
+                .unwrap()
+                .as_deref(),
+            Some("1"),
             "explicit disposable Linux opt-in required"
         );
         assert_eq!(
@@ -107,11 +110,11 @@ impl Fixture {
             .store_state("dns_suffix", "fixture.invalid")
             .await
             .unwrap();
-        let app = self_host::build_app(
+        let app = hatago::build_app(
             store.clone(),
             Arc::new(CliDocker::new()),
             Arc::new(FakeRoutes::new()),
-            self_host::metrics::Metrics::new(),
+            hatago::metrics::Metrics::new(),
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -212,7 +215,7 @@ impl Fixture {
         assert!(response.1.get("username").is_none());
         let id = response.1["id"].as_str().unwrap().to_owned();
         self.credentials.lock().unwrap().push(id.clone());
-        let root = self_host::source::private_root();
+        let root = hatago::source::private_root();
         assert_eq!(
             fs::metadata(root.join("credentials"))
                 .unwrap()
@@ -263,14 +266,10 @@ impl Drop for Fixture {
                     &format!("sf-app-{id}"),
                 ])
                 .output();
-            let _ = fs::remove_dir_all(self_host::apps::project_dir_for(id));
+            let _ = fs::remove_dir_all(hatago::apps::project_dir_for(id));
         }
         for id in self.credentials.lock().unwrap().iter() {
-            let _ = fs::remove_file(
-                self_host::source::private_root()
-                    .join("credentials")
-                    .join(id),
-            );
+            let _ = fs::remove_file(hatago::source::private_root().join("credentials").join(id));
         }
         let _ = fs::remove_dir_all(&self.root);
     }
@@ -339,7 +338,7 @@ async fn git_api_pins_refreshes_preserves_failed_release_and_stopped_intent() {
         json!({"repository":fixture.source,"git_ref":"main","build_secrets":{"TOKEN":credential}});
     let (created, _) = fixture.finish(fixture.request(reqwest::Method::POST, "/apps", json!({"name":"synthetic-git-worker","git":source,"publication":{"kind":"unpublished"}})).await, "completed").await;
     let id = created["id"].as_str().unwrap();
-    let container = self_host::apps::container_name_for(id);
+    let container = hatago::apps::container_name_for(id);
     let first_record = fixture.record(id).await;
     assert_eq!(first_record.git_build.as_ref().unwrap().revision, first);
     immutable(&first_record.image);
@@ -454,7 +453,7 @@ async fn git_api_pins_refreshes_preserves_failed_release_and_stopped_intent() {
         "synthetic stopped release"
     );
     assert!(
-        fs::read_dir(self_host::source::private_root())
+        fs::read_dir(hatago::source::private_root())
             .unwrap()
             .all(|entry| !entry
                 .unwrap()
@@ -497,7 +496,7 @@ async fn git_compose_materializes_contained_inputs_and_private_defaults() {
     assert!(!compose.contains("build:"));
     assert!(!compose.contains("env_file:"));
     assert!(compose.contains("sha256:"));
-    let container = self_host::apps::containers_of(&record)[0].1.clone();
+    let container = hatago::apps::containers_of(&record)[0].1.clone();
     assert_execution(&container);
     assert_eq!(
         command("docker", &["exec", &container, "printenv", "FILE"]),
@@ -519,11 +518,11 @@ async fn git_compose_materializes_contained_inputs_and_private_defaults() {
     let network = networks.keys().next().unwrap();
     assert_eq!(
         network,
-        &format!("{}_default", self_host::apps::project_name_for(id)),
+        &format!("{}_default", hatago::apps::project_name_for(id)),
         "new Git Compose must use its own Application network"
     );
     assert!(
-        !networks.contains_key(self_host::docker::APP_NETWORK),
+        !networks.contains_key(hatago::docker::APP_NETWORK),
         "new Git Compose must not join the shared legacy network"
     );
     let before = fixture.record(id).await;
@@ -607,7 +606,7 @@ async fn reviewed_git_workflow_pins_candidates_when_refs_move() {
         "publication": {"kind":"unpublished"}
     })).await, "completed").await;
     let id = created["id"].as_str().unwrap();
-    let container = self_host::apps::container_name_for(id);
+    let container = hatago::apps::container_name_for(id);
     let record = fixture.record(id).await;
     assert_eq!(record.git_build.as_ref().unwrap().revision, first);
     assert!(record.git.as_ref().unwrap().revision.is_none());
@@ -817,7 +816,7 @@ async fn optional_git_trigger_checks_scope_branch_commit_and_delivery_replay() {
             "docker",
             &[
                 "exec",
-                &self_host::apps::container_name_for(id),
+                &hatago::apps::container_name_for(id),
                 "cat",
                 "/payload"
             ]
@@ -1027,7 +1026,7 @@ async fn image_api_records_real_health_failure_and_recovers_without_pulling() {
         )
         .await;
     fixture.finish(recovered, "completed").await;
-    let container = self_host::apps::container_name_for(id);
+    let container = hatago::apps::container_name_for(id);
     assert_eq!(
         command("docker", &["inspect", "--format", "{{.Image}}", &container]),
         first_image

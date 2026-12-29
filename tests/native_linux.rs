@@ -14,7 +14,7 @@
 
 #![cfg(target_os = "linux")]
 
-use self_host::native::{
+use hatago::native::{
     AccountName, CgroupError, CgroupRoot, IdentityError, LaunchError, LaunchRequest,
     LaunchedProcess, ProvisionError, ProvisionRequest, Purpose, ResolvedAccount, ResourceLimits,
     launch, provision, resolve,
@@ -207,17 +207,26 @@ fn supplementary_groups(name: &str) -> Vec<String> {
         .collect()
 }
 
-fn set_leaky_environment() {
-    for (name, value) in [
-        ("SUDO_USER", "operator"),
-        ("SSH_AUTH_SOCK", "/tmp/agent.sock"),
-        ("DOCKER_HOST", "unix:///var/run/docker.sock"),
-        ("SELF_HOST_API_KEY", "change-me"),
-    ] {
-        // SAFETY: the test binary runs these tests one at a time and no other
-        // thread reads the environment while this runs.
-        unsafe { std::env::set_var(name, value) };
+fn ran_with_operator_environment() -> bool {
+    if std::env::var_os("NATIVE_IDENTITY_FIXTURE").is_some() {
+        return false;
     }
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--exact",
+            std::thread::current().name().unwrap(),
+        ])
+        .env("NATIVE_IDENTITY_FIXTURE", "1")
+        .env("SUDO_USER", "operator")
+        .env("SSH_AUTH_SOCK", "/tmp/agent.sock")
+        .env("DOCKER_HOST", "unix:///var/run/docker.sock")
+        .env("SELF_HOST_API_KEY", "change-me")
+        .env("HATAGO_API_KEY", "change-me-too")
+        .status()
+        .unwrap();
+    assert!(status.success());
+    true
 }
 
 fn assert_identity(finished: &Finished, account: &ResolvedAccount) {
@@ -261,6 +270,7 @@ fn assert_identity(finished: &Finished, account: &ResolvedAccount) {
         "SSH_AUTH_SOCK",
         "DOCKER_HOST",
         "SELF_HOST_API_KEY",
+        "HATAGO_API_KEY",
     ] {
         assert!(
             !vars.contains_key(leaked),
@@ -377,7 +387,9 @@ fn provisioning_makes_a_locked_down_system_account_that_other_applications_canno
 #[test]
 #[ignore = "needs root on a disposable Linux Host"]
 fn a_launched_process_is_the_account_with_no_capabilities_no_groups_and_a_clean_environment() {
-    set_leaky_environment();
+    if ran_with_operator_environment() {
+        return;
+    }
     let mut fixture = Fixture::new();
     let who = fixture.account(1);
     let finished = fixture.run_to_end(&fixture.request(&who, &["sh", "-c", IDENTITY_SCRIPT]));
@@ -638,7 +650,9 @@ fn an_application_account_reaches_neither_docker_nor_sudo() {
 #[test]
 #[ignore = "needs root on a disposable Linux Host"]
 fn every_purpose_runs_under_the_same_identity() {
-    set_leaky_environment();
+    if ran_with_operator_environment() {
+        return;
+    }
     let mut fixture = Fixture::new();
     let who = fixture.account(1);
     for purpose in Purpose::ALL {

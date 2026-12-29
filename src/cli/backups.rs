@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use super::{Api, databases::database_id, segment, str};
 
 /// The environment variable that carries the secret access key.
-const SECRET_ENV: &str = "SELF_HOST_S3_SECRET_ACCESS_KEY";
+const SECRET_ENV: &str = hatago::compat::S3_SECRET_ACCESS_KEY.0;
 
 #[derive(Clone, Copy, ValueEnum)]
 pub enum Type {
@@ -83,11 +83,10 @@ pub enum BackupCommand {
 pub enum StorageCommand {
     /// Show the backup storage, without its secret
     Show,
-    /// Save the backup storage, after testing it
-    ///
-    /// The secret access key comes from --secret-access-key-file, from
-    /// SELF_HOST_S3_SECRET_ACCESS_KEY, or from a prompt. It is never an
-    /// argument. Left out when a secret is saved, the saved one stays.
+    #[command(
+        about = "Test and save backup storage",
+        long_about = "Test and save backup storage. Read the secret from --secret-access-key-file, HATAGO_S3_SECRET_ACCESS_KEY, SELF_HOST_S3_SECRET_ACCESS_KEY or a prompt. Omit it to keep the saved secret."
+    )]
     Set {
         /// The S3 endpoint, as https://host[:port]; leave out for AWS
         #[arg(long, default_value = "")]
@@ -323,7 +322,7 @@ async fn storage(api: &Api, command: StorageCommand) -> anyhow::Result<()> {
         StorageCommand::Show => {
             let storage = api.get("/backups/storage", "Show failed").await?;
             if storage["configured"].as_bool() != Some(true) {
-                println!("No backup storage. Set one with 'self-host db backup storage set'.");
+                println!("No backup storage. Set one with 'hatago db backup storage set'.");
                 return Ok(());
             }
             let endpoint = str(&storage, "endpoint");
@@ -429,7 +428,7 @@ fn secret(file: Option<PathBuf>, saved: bool) -> anyhow::Result<Option<String>> 
         anyhow::ensure!(!secret.is_empty(), "{} is empty", file.display());
         return Ok(Some(secret.to_owned()));
     }
-    if let Ok(secret) = std::env::var(SECRET_ENV)
+    if let Some(secret) = hatago::compat::S3_SECRET_ACCESS_KEY.value_str()?
         && !secret.is_empty()
     {
         return Ok(Some(secret));

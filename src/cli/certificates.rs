@@ -2,10 +2,10 @@ use std::path::Path;
 
 use anyhow::Context as _;
 use clap::Subcommand;
+use hatago::file_store::FileStateStore;
+use hatago::store::StateStore;
+use hatago::tls;
 use reqwest::Method;
-use self_host::file_store::FileStateStore;
-use self_host::store::StateStore;
-use self_host::tls;
 use serde_json::{Value, json};
 
 use super::Api;
@@ -39,7 +39,7 @@ pub async fn run(command: CertificatesCommand) -> anyhow::Result<()> {
             dry_run,
         } => {
             rotate_lan(
-                &self_host::file_store::state_dir(),
+                &hatago::file_store::state_dir(),
                 &tls::certs_dir(),
                 include_ca,
                 dry_run,
@@ -56,8 +56,8 @@ async fn rotate_lan(
     include_ca: bool,
     dry_run: bool,
 ) -> anyhow::Result<()> {
-    if !state.join(self_host::file_store::DB_FILE).exists() {
-        anyhow::bail!("the Platform is not initialized; run 'self-host init'");
+    if !state.join(hatago::file_store::DB_FILE).exists() {
+        anyhow::bail!("the Platform is not initialized; run 'hatago init'");
     }
     let store = if dry_run {
         FileStateStore::read_only(state)?
@@ -68,7 +68,7 @@ async fn rotate_lan(
     let suffix = store
         .get_state("dns_suffix")
         .await?
-        .context("the Platform is not initialized; run 'self-host init'")?;
+        .context("the Platform is not initialized; run 'hatago init'")?;
     tls::check_certificates_for_serve_in(certs, &suffix)?;
     let current = tls::ca_sha256_fingerprint_in(certs)?;
     println!("Rotate the LAN certificates in {}:", certs.display());
@@ -96,7 +96,7 @@ async fn rotate_lan(
         certs.display()
     );
     if include_ca {
-        println!("Run 'self-host trust-ca' again on every device that trusts the LAN CA.");
+        println!("Run 'hatago trust-ca' again on every device that trusts the LAN CA.");
     }
     println!("Start the Platform to serve the new certificates.");
     println!(

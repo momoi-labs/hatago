@@ -16,7 +16,7 @@ use axum::{
 };
 use bytes::Bytes;
 use futures_util::stream;
-use self_host_console_assets as assets;
+use hatago_console_assets as assets;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncReadExt as _;
 use tokio::sync::{Mutex, Semaphore};

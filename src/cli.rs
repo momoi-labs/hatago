@@ -8,9 +8,9 @@ pub mod databases;
 pub mod routes;
 pub mod vms;
 
+use hatago::config::CliConfig;
+use hatago::error::ErrorReport;
 use reqwest::Method;
-use self_host::config::CliConfig;
-use self_host::error::ErrorReport;
 use serde_json::Value;
 
 /// The Operator API, as the CLI config points at it.
@@ -24,7 +24,7 @@ impl Api {
         let config = CliConfig::load()?.ok_or_else(|| {
             std::io::Error::new(
                 std::io::ErrorKind::NotFound,
-                "CLI config not found; run 'self-host init' first",
+                "CLI config not found; run 'hatago init' first",
             )
         })?;
         Ok(Self {
@@ -225,7 +225,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(
             format!("{error:#}"),
-            "List failed (401 Unauthorized): invalid api key. Run 'self-host account use-key' with a current key"
+            "List failed (401 Unauthorized): invalid api key. Run 'hatago account use-key' with a current key"
         );
     }
 }

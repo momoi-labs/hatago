@@ -294,8 +294,8 @@ pub(crate) async fn test(storage: &BackupStorage) -> Result<(), Error> {
             ..RetryConfig::default()
         },
     )?;
-    let key = format!(".self-host-probe-{:016x}", rand::random::<u64>());
-    let body = b"self-host backup storage probe".to_vec();
+    let key = format!(".hatago-probe-{:016x}", rand::random::<u64>());
+    let body = b"hatago backup storage probe".to_vec();
     bucket.put(&key, body.clone()).await?;
     let read = bucket.get(&key).await;
     let removed = bucket.remove(&key).await;

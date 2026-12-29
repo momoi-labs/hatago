@@ -32,13 +32,13 @@ pub async fn plan<S: StateStore>(store: &S, config_dir: &Path, new: &str) -> any
     let old = store
         .get_state("dns_suffix")
         .await?
-        .context("the Platform is not initialized; run 'self-host init'")?;
+        .context("the Platform is not initialized; run 'hatago init'")?;
     anyhow::ensure!(new != old, "the DNS Suffix is already {old}");
     let dns_path = config_dir.join("dns.json");
     let dns = read_json(&dns_path)?;
     anyhow::ensure!(
         dns["dns_suffix"].as_str() == Some(old.as_str()),
-        "{} does not name {old}; run 'self-host init --dns {old}' to repair it first",
+        "{} does not name {old}; run 'hatago init --dns {old}' to repair it first",
         dns_path.display()
     );
     let mut changes = vec![

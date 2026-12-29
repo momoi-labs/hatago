@@ -42,7 +42,7 @@ pub fn raise() -> std::io::Result<u64> {
 
 #[cfg(test)]
 mod tests {
-    const CHILD: &str = "SELF_HOST_FD_LIMIT_TEST_CHILD";
+    const CHILD: crate::compat::Names = crate::compat::FD_LIMIT_TEST_CHILD;
 
     fn current() -> libc::rlimit {
         let mut limit = libc::rlimit {
@@ -60,7 +60,7 @@ mod tests {
     /// the test runs itself again in a child process and checks it there.
     #[test]
     fn raises_a_lowered_soft_limit() {
-        if std::env::var_os(CHILD).is_some() {
+        if CHILD.value_os().is_some() {
             let before = current();
             let lowered = libc::rlimit {
                 rlim_cur: 64,
@@ -90,7 +90,7 @@ mod tests {
         }
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "fd_limit::tests::raises_a_lowered_soft_limit"])
-            .env(CHILD, "1")
+            .env(CHILD.0, "1")
             .status()
             .unwrap();
         assert!(status.success(), "child test failed: {status}");

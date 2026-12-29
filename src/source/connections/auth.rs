@@ -430,7 +430,7 @@ pub fn register_github(
         ),
         None => format!("https://github.com/settings/apps/new?state={state}"),
     };
-    let manifest = serde_json::json!({ "name": "self-host", "url": console, "redirect_url": callback(&console), "callback_urls": [callback(&console)], "public": true, "default_permissions": {"contents":"read", "metadata":"read"}, "default_events": [], "request_oauth_on_install": false, "setup_url": callback(&console) });
+    let manifest = serde_json::json!({ "name": "hatago", "url": console, "redirect_url": callback(&console), "callback_urls": [callback(&console)], "public": true, "default_permissions": {"contents":"read", "metadata":"read"}, "default_events": [], "request_oauth_on_install": false, "setup_url": callback(&console) });
     Ok(AuthorizationStart {
         state,
         url: None,
@@ -601,7 +601,7 @@ impl Client {
             http: reqwest::Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
                 .timeout(Duration::from_secs(15))
-                .user_agent("self-host")
+                .user_agent("hatago")
                 .build()
                 .map_err(|_| invalid("provider authorization client could not start"))?,
             endpoints: Endpoints::default(),

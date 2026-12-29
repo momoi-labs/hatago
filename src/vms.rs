@@ -108,15 +108,19 @@ pub struct LimaRuntime {
 
 impl Default for LimaRuntime {
     fn default() -> Self {
-        let executable = std::env::var("SELF_HOST_LIMA_BIN").unwrap_or_else(|_| {
-            if cfg!(target_os = "macos")
-                && std::path::Path::new("/opt/homebrew/bin/limactl").exists()
-            {
-                "/opt/homebrew/bin/limactl".into()
-            } else {
-                "limactl".into()
-            }
-        });
+        let executable = crate::compat::LIMA_BIN
+            .value_str()
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| {
+                if cfg!(target_os = "macos")
+                    && std::path::Path::new("/opt/homebrew/bin/limactl").exists()
+                {
+                    "/opt/homebrew/bin/limactl".into()
+                } else {
+                    "limactl".into()
+                }
+            });
         Self {
             executable,
             versions: Mutex::new(HashMap::new()),
@@ -344,13 +348,13 @@ impl LimaRuntime {
     fn payload(&self, config: &VmConfig) -> String {
         format!(
             "#!/usr/bin/env bash\n\
-             export SELF_HOST_OS={}\n\
-             export SELF_HOST_HOSTNAME={}\n\
-             export SELF_HOST_SSH_PUBLIC_KEY_B64={}\n\
-             export SELF_HOST_MISE_TOML_B64={}\n\
-             export SELF_HOST_SETUP_B64={}\n\
-             export SELF_HOST_COMMAND_B64={}\n\
-             export SELF_HOST_WEB_PORT={}\n\
+             export HATAGO_OS={}\n\
+             export HATAGO_HOSTNAME={}\n\
+             export HATAGO_SSH_PUBLIC_KEY_B64={}\n\
+             export HATAGO_MISE_TOML_B64={}\n\
+             export HATAGO_SETUP_B64={}\n\
+             export HATAGO_COMMAND_B64={}\n\
+             export HATAGO_WEB_PORT={}\n\
              {}",
             os_family(config.os),
             shell_quote(&guest_hostname(&config.name)),
@@ -1164,7 +1168,7 @@ mod tests {
         let payload = LimaRuntime::default().payload(&hostile);
 
         assert!(!payload.contains("rm -rf /"));
-        assert!(payload.contains("export SELF_HOST_COMMAND_B64='"));
+        assert!(payload.contains("export HATAGO_COMMAND_B64='"));
     }
 
     /// The guest answers to the machine's own name rather than Lima's
@@ -1174,7 +1178,7 @@ mod tests {
         let mut named = config();
         named.name = "Net-Test".into();
         let payload = LimaRuntime::default().payload(&named);
-        assert!(payload.contains("export SELF_HOST_HOSTNAME='net-test'"));
+        assert!(payload.contains("export HATAGO_HOSTNAME='net-test'"));
 
         assert_eq!(guest_hostname("net-test.home.lan"), "net-test");
         assert_eq!(guest_hostname("my machine"), "");
@@ -1223,9 +1227,9 @@ mod tests {
             assert!(image["location"].as_str().unwrap().contains("/OL10/"));
         }
         let payload = LimaRuntime::default().payload(&oracle);
-        assert!(payload.contains("export SELF_HOST_OS=oracle-linux\n"));
+        assert!(payload.contains("export HATAGO_OS=oracle-linux\n"));
         let ubuntu = LimaRuntime::default().payload(&config());
-        assert!(ubuntu.contains("export SELF_HOST_OS=ubuntu\n"));
+        assert!(ubuntu.contains("export HATAGO_OS=ubuntu\n"));
     }
 
     /// A machine is allowed to run nothing. Lima refuses a forward to port

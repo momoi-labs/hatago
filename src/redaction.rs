@@ -101,6 +101,17 @@ impl std::fmt::Debug for Secrets {
     }
 }
 
+pub fn sensitive_build_arg(name: &str, value: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    if crate::compat::GIT_METADATA
+        .iter()
+        .any(|names| names.keys().contains(&name))
+    {
+        return false;
+    }
+    value.len() >= ARGUMENT_FLOOR && SECRET_NAMES.iter().any(|word| upper.contains(word))
+}
+
 impl Secrets {
     fn add(&mut self, value: &str) {
         if value.is_empty() {
@@ -156,11 +167,7 @@ impl Secrets {
     pub fn with_build_args(&self, args: &BTreeMap<String, String>) -> Self {
         let mut secrets = self.clone();
         for (name, value) in args {
-            let upper = name.to_ascii_uppercase();
-            if !upper.starts_with("SELF_HOST_GIT_")
-                && value.len() >= ARGUMENT_FLOOR
-                && SECRET_NAMES.iter().any(|word| upper.contains(word))
-            {
+            if sensitive_build_arg(name, value) {
                 secrets.add(value);
                 secrets.add(&base64(value.as_bytes()));
             }
@@ -443,5 +450,23 @@ mod tests {
         assert_eq!(output.len(), 1);
         assert!(output[0].chars().count() <= LINE_CHARS);
         assert!(!output[0].contains("pass"));
+    }
+
+    #[test]
+    fn git_token_values_are_redacted_alongside_public_metadata() {
+        let args = BTreeMap::from([
+            ("SELF_HOST_GIT_TOKEN".into(), "old-secret-value".into()),
+            ("HATAGO_GIT_TOKEN".into(), "new-secret-value".into()),
+            ("HATAGO_GIT_COMMIT".into(), "0123456789abcdef".into()),
+            ("SELF_HOST_GIT_BRANCH".into(), "public-branch".into()),
+        ]);
+        let secrets = Secrets::default().with_build_args(&args);
+        assert_eq!(
+            redact(
+                &secrets,
+                &[b"old-secret-value new-secret-value 0123456789abcdef public-branch\n"]
+            ),
+            ["[redacted] [redacted] 0123456789abcdef public-branch"]
+        );
     }
 }

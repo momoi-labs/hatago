@@ -231,7 +231,7 @@ impl ProviderClient {
             client: Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
                 .timeout(std::time::Duration::from_secs(15))
-                .user_agent("self-host")
+                .user_agent("hatago")
                 .build()
                 .map_err(|_| invalid("Git provider client could not start"))?,
             github_base: "https://api.github.com".into(),

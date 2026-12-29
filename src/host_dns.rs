@@ -1,6 +1,7 @@
 //! Persistent DNS routing on the Host: systemd-resolved on Linux, a
 //! `/etc/resolver` file on macOS.
 
+use std::collections::BTreeSet;
 use std::net::{IpAddr, SocketAddr};
 
 /// The address this Host's resolver sends DNS Suffix queries to: loopback on
@@ -27,13 +28,61 @@ pub fn resolver_file(suffix: &str) -> anyhow::Result<String> {
         "DNS Suffix must contain only letters, digits, dots and hyphens"
     );
     Ok(
-        "# Managed by self-host; re-run 'self-host setup-dns' to change it.\n\
+        "# Managed by hatago; re-run 'hatago setup-dns' to change it.\n\
          nameserver 127.0.0.1\n"
             .to_string(),
     )
 }
 
+pub(crate) fn local_nameservers() -> BTreeSet<String> {
+    let mut local: BTreeSet<String> = crate::host_addresses::interfaces()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|interface| interface.address.to_string())
+        .collect();
+    local.insert("127.0.0.1".into());
+    local
+}
+
+pub(crate) fn managed_resolver(text: &str, suffix: &str, local: &BTreeSet<String>) -> bool {
+    let marked = text.lines().any(|line| {
+        ["hatago", "self-host"].iter().any(|name| {
+            line.trim() == format!("# Managed by {name}; re-run '{name} setup-dns' to change it.")
+                || line.trim() == format!("# {name}: routes {suffix} to this Host")
+        })
+    });
+    let mut words = text.split_whitespace();
+    marked
+        || (words.next() == Some("nameserver")
+            && words.next().is_some_and(|server| local.contains(server))
+            && words.next().is_none())
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn check_resolver_target(dir: &std::path::Path, suffix: &str) -> anyhow::Result<()> {
+    let path = dir.join(suffix);
+    match std::fs::symlink_metadata(&path) {
+        Ok(meta) => anyhow::ensure!(
+            meta.is_file()
+                && managed_resolver(
+                    &std::fs::read_to_string(&path)?,
+                    suffix,
+                    &local_nameservers()
+                ),
+            "refusing to replace unmanaged resolver {}",
+            path.display()
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+        Err(error) => return Err(error.into()),
+    }
+    Ok(())
+}
+
 pub fn service_unit(suffix: &str, host_ip: &str) -> anyhow::Result<String> {
+    unit_for("hatago", suffix, host_ip)
+}
+
+fn unit_for(name: &str, suffix: &str, host_ip: &str) -> anyhow::Result<String> {
     crate::bootstrap::validate_dns_suffix(suffix).map_err(anyhow::Error::msg)?;
     anyhow::ensure!(
         suffix
@@ -45,7 +94,7 @@ pub fn service_unit(suffix: &str, host_ip: &str) -> anyhow::Result<String> {
     // resolved needs an IPv4 address on the dummy link to enable its DNS scope.
     Ok(format!(
         "[Unit]\n\
-Description=DNS routing for the self-host Host\n\
+Description=DNS routing for the {name} Host\n\
 Requires=systemd-resolved.service\n\
 After=systemd-resolved.service\n\
 PartOf=systemd-resolved.service\n\
@@ -53,17 +102,43 @@ PartOf=systemd-resolved.service\n\
 [Service]\n\
 Type=oneshot\n\
 RemainAfterExit=yes\n\
-ExecStart=-ip link add self-host-dns type dummy\n\
-ExecStart=ip address replace 169.254.53.53/32 dev self-host-dns\n\
-ExecStart=ip link set self-host-dns up\n\
-ExecStart=resolvectl dns self-host-dns {host_ip}\n\
-ExecStart=resolvectl domain self-host-dns ~{suffix}\n\
-ExecStart=resolvectl default-route self-host-dns no\n\
-ExecStop=-ip link delete self-host-dns\n\
+ExecStart=-ip link add {name}-dns type dummy\n\
+ExecStart=ip address replace 169.254.53.53/32 dev {name}-dns\n\
+ExecStart=ip link set {name}-dns up\n\
+ExecStart=resolvectl dns {name}-dns {host_ip}\n\
+ExecStart=resolvectl domain {name}-dns ~{suffix}\n\
+ExecStart=resolvectl default-route {name}-dns no\n\
+ExecStop=-ip link delete {name}-dns\n\
 \n\
 [Install]\n\
 WantedBy=multi-user.target\n"
     ))
+}
+
+#[cfg(target_os = "linux")]
+fn unit_names(units: &std::path::Path) -> anyhow::Result<(&'static str, &'static str)> {
+    let Some(name) = crate::host_layout::service(units, "dns")? else {
+        return Ok(("hatago", "self-host"));
+    };
+    let unit = std::fs::read_to_string(units.join(format!("{name}-dns.service")))?;
+    anyhow::ensure!(
+        managed_suffix(&unit, name).is_some(),
+        "refusing to replace unmanaged {name}-dns.service"
+    );
+    Ok(if name == "self-host" {
+        ("self-host", "hatago")
+    } else {
+        ("hatago", "self-host")
+    })
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn managed_suffix<'a>(unit: &'a str, name: &str) -> Option<&'a str> {
+    let prefix = format!("ExecStart=resolvectl domain {name}-dns ~");
+    let suffix = unit.lines().find_map(|line| line.strip_prefix(&prefix))?;
+    let prefix = format!("ExecStart=resolvectl dns {name}-dns ");
+    let ip = unit.lines().find_map(|line| line.strip_prefix(&prefix))?;
+    (unit_for(name, suffix, ip).ok()? == unit).then_some(suffix)
 }
 
 #[cfg(target_os = "linux")]
@@ -72,7 +147,11 @@ pub fn install(suffix: &str, host_ip: &str) -> anyhow::Result<()> {
     use std::io::{IsTerminal, Write};
     use std::process::Command;
 
-    let unit = service_unit(suffix, host_ip)?;
+    let units = std::path::Path::new("/etc/systemd/system");
+    let (primary, alias) = unit_names(units)?;
+    let unit = unit_for(primary, suffix, host_ip)?;
+    let service = format!("{primary}-dns.service");
+    let alias = format!("{alias}-dns.service");
     anyhow::ensure!(
         Command::new("systemctl")
             .args(["is-active", "--quiet", "systemd-resolved"])
@@ -87,8 +166,7 @@ pub fn install(suffix: &str, host_ip: &str) -> anyhow::Result<()> {
             .with_context(|| format!("setup-dns requires {program}"))?;
     }
 
-    let path =
-        std::env::temp_dir().join(format!("self-host-dns-{}.service", rand::random::<u64>()));
+    let path = std::env::temp_dir().join(format!("hatago-dns-{}.service", rand::random::<u64>()));
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -104,17 +182,19 @@ pub fn install(suffix: &str, host_ip: &str) -> anyhow::Result<()> {
         } else {
             "pkexec"
         };
-        println!("Requesting administrator privileges to install self-host-dns.service...");
+        println!("Requesting administrator privileges to install {service}...");
         let status = Command::new(elevation)
-            .args(["sh", "-c", INSTALL_SCRIPT, "self-host-setup-dns"])
+            .args(["sh", "-c", INSTALL_SCRIPT, "hatago-setup-dns"])
             .arg(&path)
+            .arg(&service)
+            .arg(&alias)
             .status()
             .context("could not request administrator privileges for DNS setup")?;
         anyhow::ensure!(
             status.success(),
             "DNS service installation failed ({status})"
         );
-        println!("Installed and started self-host-dns.service.");
+        println!("Installed and started {service}.");
         Ok(())
     })();
     let _ = std::fs::remove_file(path);
@@ -122,11 +202,20 @@ pub fn install(suffix: &str, host_ip: &str) -> anyhow::Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-const INSTALL_SCRIPT: &str = "set -eu\n\
-install -m 644 -- \"$1\" /etc/systemd/system/self-host-dns.service\n\
-systemctl daemon-reload\n\
-systemctl enable self-host-dns.service\n\
-systemctl restart self-host-dns.service";
+const INSTALL_SCRIPT: &str = r#"set -eu
+cd /etc/systemd/system
+test ! -L "$2"
+action=start
+if ! cmp -s -- "$1" "$2"; then
+    install -m 644 -- "$1" "$2"
+    action=restart
+fi
+if [ ! -e "$3" ] && [ ! -L "$3" ]; then
+    ln -s -- "$2" "$3"
+fi
+systemctl daemon-reload
+systemctl enable "$2"
+systemctl "$action" "$2""#;
 
 #[cfg(target_os = "macos")]
 pub fn install(suffix: &str, _host_ip: &str) -> anyhow::Result<()> {
@@ -135,9 +224,10 @@ pub fn install(suffix: &str, _host_ip: &str) -> anyhow::Result<()> {
     use std::process::Command;
 
     let contents = resolver_file(suffix)?;
+    check_resolver_target(std::path::Path::new("/etc/resolver"), suffix)?;
     // Everything is prepared before elevation: sudo may change HOME, and only
     // the resolver file under /etc needs administrator privileges.
-    let path = std::env::temp_dir().join(format!("self-host-resolver-{}", rand::random::<u64>()));
+    let path = std::env::temp_dir().join(format!("hatago-resolver-{}", rand::random::<u64>()));
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -196,6 +286,38 @@ pub async fn check(suffix: &str, host_ip: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn dns_adopts_a_managed_primary_without_claiming_unrelated_units() {
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
+    let units = std::env::temp_dir().join(format!("hatago-units-{:032x}", rand::random::<u128>()));
+    fs::create_dir(&units).unwrap();
+    assert_eq!(unit_names(&units).unwrap(), ("hatago", "self-host"));
+    for (name, other) in [("hatago", "self-host"), ("self-host", "hatago")] {
+        let primary = units.join(format!("{name}-dns.service"));
+        let alias = units.join(format!("{other}-dns.service"));
+        let unit = unit_for(name, "home.lan", "192.168.1.5").unwrap();
+        fs::write(&primary, &unit).unwrap();
+        assert_eq!(managed_suffix(&unit, name), Some("home.lan"));
+        assert_eq!(unit_names(&units).unwrap(), (name, other));
+        symlink(primary.file_name().unwrap(), &alias).unwrap();
+        assert_eq!(unit_names(&units).unwrap(), (name, other));
+        assert_eq!(fs::read_to_string(&primary).unwrap(), unit);
+        fs::remove_file(&alias).unwrap();
+        fs::write(&alias, "unrelated").unwrap();
+        assert!(unit_names(&units).is_err());
+        fs::remove_file(&primary).unwrap();
+        assert!(unit_names(&units).is_err());
+        fs::remove_file(&alias).unwrap();
+        symlink("unrelated.service", &alias).unwrap();
+        assert!(unit_names(&units).is_err());
+        fs::remove_file(alias).unwrap();
+    }
+    fs::remove_dir(units).unwrap();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -215,11 +337,33 @@ mod tests {
     }
 
     #[test]
+    fn resolver_setup_preserves_foreign_files_and_rejects_links() {
+        use std::fs;
+        let dir =
+            std::env::temp_dir().join(format!("hatago-resolvers-{:032x}", rand::random::<u128>()));
+        fs::create_dir(&dir).unwrap();
+        let target = dir.join("test.lan");
+        let check = || check_resolver_target(&dir, "test.lan");
+        check().unwrap();
+        fs::write(&target, "nameserver 100.100.100.100\n").unwrap();
+        assert!(check().is_err());
+        let contents = resolver_file("test.lan").unwrap();
+        for name in ["hatago", "self-host"] {
+            fs::write(&target, contents.replace("hatago", name)).unwrap();
+            check().unwrap();
+        }
+        fs::rename(&target, dir.join("other")).unwrap();
+        std::os::unix::fs::symlink("other", &target).unwrap();
+        assert!(check().is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn routes_the_suffix_through_loopback_without_baking_in_a_lan_address() {
         let file = resolver_file("test.lan").unwrap();
         assert_eq!(
             file,
-            "# Managed by self-host; re-run 'self-host setup-dns' to change it.\n\
+            "# Managed by hatago; re-run 'hatago setup-dns' to change it.\n\
              nameserver 127.0.0.1\n"
         );
     }
@@ -241,14 +385,14 @@ mod tests {
     #[test]
     fn routes_only_the_configured_suffix_and_survives_resolver_restarts() {
         let unit = service_unit("test.lan", "192.168.1.74").unwrap();
-        assert!(unit.contains("ip address replace 169.254.53.53/32 dev self-host-dns\n"));
-        assert!(unit.contains("resolvectl dns self-host-dns 192.168.1.74\n"));
-        assert!(unit.contains("resolvectl domain self-host-dns ~test.lan\n"));
-        assert!(unit.contains("resolvectl default-route self-host-dns no\n"));
+        assert!(unit.contains("ip address replace 169.254.53.53/32 dev hatago-dns\n"));
+        assert!(unit.contains("resolvectl dns hatago-dns 192.168.1.74\n"));
+        assert!(unit.contains("resolvectl domain hatago-dns ~test.lan\n"));
+        assert!(unit.contains("resolvectl default-route hatago-dns no\n"));
         assert!(unit.contains("PartOf=systemd-resolved.service\n"));
         assert!(unit.contains("WantedBy=multi-user.target\n"));
         assert!(!unit.contains("home.lan"));
-        assert!(!unit.contains("self-host serve"));
+        assert!(!unit.contains("hatago serve"));
     }
 
     #[tokio::test]

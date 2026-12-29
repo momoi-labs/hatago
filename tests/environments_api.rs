@@ -8,8 +8,7 @@ use axum::{
     body::Body,
     http::{Method, Request, StatusCode},
 };
-use http_body_util::BodyExt;
-use self_host::{
+use hatago::{
     build_app_with_vm_runtime,
     dns_records::FakeZone,
     docker::FakeDocker,
@@ -18,6 +17,7 @@ use self_host::{
     routes::FakeRoutes,
     store::{ApiKeyRecord, ApplicationRecord, AuditRow, FakeStateStore, StateStore, StoreError},
 };
+use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, Notify};
 use tower::ServiceExt;
@@ -108,10 +108,10 @@ fn config(name: &str) -> VmConfig {
         disk_gib: 20,
         os: Default::default(),
         ssh_public_key: "ssh-ed25519 AAAA test".into(),
-        recipe: self_host::custom_images::Recipe {
+        recipe: hatago::custom_images::Recipe {
             name: "T3".into(),
             template_id: Some("t3-code".into()),
-            dependencies: vec![self_host::custom_images::Dependency {
+            dependencies: vec![hatago::custom_images::Dependency {
                 tool: "node".into(),
                 version: "22".into(),
                 allow_builds: vec![],
@@ -133,7 +133,7 @@ fn use_a_disposable_event_log() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         let dir = std::env::temp_dir().join(format!("self-host-test-{}", std::process::id()));
-        unsafe { std::env::set_var("SELF_HOST_ENVIRONMENTS_STATE_DIR", dir) };
+        hatago::paths::initialize(Some(dir)).unwrap();
     });
 }
 
@@ -143,11 +143,11 @@ async fn app(runtime: FakeRuntime) -> (Router, FakeStateStore) {
 }
 
 async fn app_with_zone(runtime: FakeRuntime) -> (Router, FakeStateStore, Arc<FakeZone>) {
-    use_a_disposable_event_log();
     let store = FakeStateStore::new();
     store.store_state("api_key", KEY).await.unwrap();
     store.store_state("dns_suffix", "home.lan").await.unwrap();
     let zone = Arc::new(FakeZone::new());
+    use_a_disposable_event_log();
     let app = build_app_with_vm_runtime(
         store.clone(),
         Arc::new(FakeDocker::new()),
@@ -297,7 +297,7 @@ async fn a_machine_record_follows_the_lease_and_goes_with_the_machine() {
     // The Zone is memory; the machine's last lease is state, and answers
     // again before the first inspect after a restart.
     let restarted = FakeZone::new();
-    self_host::dns_records::rebuild(&store, &restarted)
+    hatago::dns_records::rebuild(&store, &restarted)
         .await
         .unwrap();
     assert_eq!(
@@ -586,7 +586,7 @@ async fn a_machine_keeps_its_operating_system() {
     tokio::time::sleep(Duration::from_millis(20)).await;
     let id = created["id"].as_str().unwrap();
     let mut other = config("alpha");
-    other.os = self_host::environments::BaseOs::OracleLinux10;
+    other.os = hatago::environments::BaseOs::OracleLinux10;
     let (status, _) = request(
         &app,
         Method::PUT,
@@ -631,6 +631,7 @@ async fn restart_marks_running_operation_interrupted_without_resuming_it() {
 }
 
 async fn app_with_store(store: FakeStateStore, runtime: FakeRuntime) -> (Router, FakeStateStore) {
+    use_a_disposable_event_log();
     let app = build_app_with_vm_runtime(
         store.clone(),
         Arc::new(FakeDocker::new()),
@@ -669,7 +670,7 @@ impl StateStore for FailOnceStore {
         &self,
         id: &str,
         status: &str,
-        error: Option<self_host::error::ErrorReport>,
+        error: Option<hatago::error::ErrorReport>,
     ) -> Result<ApplicationRecord, StoreError> {
         self.inner.set_application_outcome(id, status, error).await
     }
@@ -768,6 +769,7 @@ async fn completion_save_failure_is_persisted_as_failed_and_keeps_record() {
         inner: inner.clone(),
         fail_next: fail_next.clone(),
     };
+    use_a_disposable_event_log();
     let app = build_app_with_vm_runtime(
         store,
         Arc::new(FakeDocker::new()),

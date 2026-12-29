@@ -276,7 +276,7 @@ impl std::fmt::Display for RecordError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             RecordError::NotInitialized => {
-                write!(f, "platform is not initialized; run 'self-host init' first")
+                write!(f, "platform is not initialized; run 'hatago init' first")
             }
             RecordError::Invalid(message) => write!(f, "invalid Record: {message}"),
             RecordError::AlreadyExists(name, record_type) => {

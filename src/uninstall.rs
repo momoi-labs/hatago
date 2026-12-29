@@ -238,7 +238,7 @@ pub async fn inventory() -> Result<Inventory> {
     anyhow::ensure!(
         !state.join("platform.json").exists(),
         "this Platform still keeps its state in JSON files; import it first \
-         (docs/operating.md), or run 'self-host reset --force'"
+         (docs/operating.md), or run 'hatago reset --force'"
     );
     // A Platform that kept its state in PostgreSQL names its Applications
     // nowhere this can read. Its container has a fixed name, so it can only
@@ -253,7 +253,7 @@ pub async fn inventory() -> Result<Inventory> {
                 .await
                 .unwrap_or(false),
             "this Platform still keeps its state in PostgreSQL ({legacy}); export it and run \
-             'self-host reset --force' instead (docs/operating.md)"
+             'hatago reset --force' instead (docs/operating.md)"
         );
     }
     // The writer lock, held until the uninstall ends: a daemon still running
@@ -262,7 +262,7 @@ pub async fn inventory() -> Result<Inventory> {
         Some(FileStateStore::open(&state).map_err(|error| {
             match error {
                 crate::store::StoreError::Locked(_) => anyhow::anyhow!(
-                    "the Platform is running; stop 'self-host serve' first, then uninstall"
+                    "the Platform is running; stop 'hatago serve' first, then uninstall"
                 ),
                 error => anyhow::Error::new(error)
                     .context("cannot read the Platform state to find what it created"),
@@ -330,18 +330,14 @@ fn resolver_files(dir: &Path, suffix: Option<&str>) -> Vec<PathBuf> {
     if !cfg!(target_os = "macos") {
         return Vec::new();
     }
-    let mut local: BTreeSet<String> = crate::host_addresses::interfaces()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|interface| interface.address.to_string())
-        .collect();
-    local.insert("127.0.0.1".into());
+    let local = crate::host_dns::local_nameservers();
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
     let mut found: Vec<PathBuf> = entries
         .flatten()
         .map(|entry| entry.path())
+        .filter(|path| path.symlink_metadata().is_ok_and(|meta| meta.is_file()))
         .filter(|path| {
             let Ok(text) = std::fs::read_to_string(path) else {
                 return false;
@@ -361,18 +357,10 @@ fn resolver_files(dir: &Path, suffix: Option<&str>) -> Vec<PathBuf> {
 fn ours(text: &str, name: Option<&str>, suffix: Option<&str>, local: &BTreeSet<String>) -> bool {
     // Another Platform on this Mac marks its file the same way, so the name
     // is what ties a file to this Platform's DNS Suffix.
-    if name.is_none() || name != suffix {
+    let Some(suffix) = suffix.filter(|suffix| Some(*suffix) == name) else {
         return false;
-    }
-    let marked = text.lines().any(|line| {
-        line.trim_start().starts_with('#') && line.to_ascii_lowercase().contains("self-host")
-    });
-    let here = text.lines().any(|line| {
-        let mut words = line.split_whitespace();
-        words.next() == Some("nameserver")
-            && words.next().is_some_and(|server| local.contains(server))
-    });
-    marked || here
+    };
+    crate::host_dns::managed_resolver(text, suffix, local)
 }
 
 /// The Operator's home, and their name when this runs as root under sudo,
@@ -464,12 +452,15 @@ pub fn describe(inventory: &Inventory) -> Vec<String> {
         lines.push(format!("{}", resolver.display()));
     }
     if cfg!(target_os = "linux") {
-        lines.push("self-host-dns.service, if it routes this Platform's DNS Suffix".into());
+        lines.push(
+            "hatago-dns.service or self-host-dns.service, if it routes this Platform's DNS Suffix"
+                .into(),
+        );
         if !crate::paths::data_dir_given() {
-            lines.push(
-                "self-host-native.service, /var/lib/self-host and the bundled s6 in /usr/libexec/self-host"
-                    .into(),
-            );
+            lines.push(format!(
+                "native supervision under {} and the bundled s6 in /usr/libexec/self-host",
+                crate::paths::native_root().display()
+            ));
         }
     }
     lines.push(format!(
@@ -575,7 +566,7 @@ async fn remove_native(native: &[ApplicationRecord]) -> Result<()> {
         // removed every native Application before it; a retry finds them
         // still in the state, with nothing left to remove.
         #[cfg(target_os = "linux")]
-        if !Path::new("/var/lib/self-host/native").exists() {
+        if !crate::paths::native_root().join("native").try_exists()? {
             return Ok(());
         }
         #[cfg(target_os = "macos")]
@@ -600,52 +591,51 @@ async fn remove_native(native: &[ApplicationRecord]) -> Result<()> {
 fn remove_native_shared(native: &[ApplicationRecord]) -> Result<()> {
     #[cfg(target_os = "linux")]
     {
-        // Its native data, /var/lib/self-host/native-data, is the default
-        // Platform's; one with a data directory keeps its own there.
         if crate::paths::data_dir_given() {
             return Ok(());
         }
         let ours: BTreeSet<&str> = native.iter().map(|app| app.id.as_str()).collect();
-        let services = Path::new("/var/lib/self-host/native/services");
+        let root = crate::paths::native_root();
+        let services = root.join("native/services");
+        if root.try_exists()? {
+            crate::native::supervision::host::protected(root)?;
+        }
         // A tree it cannot read may hold another Platform's services, so it
         // stays: guessing it empty would stop them.
         let others = match std::fs::read_dir(services) {
-            Ok(entries) => entries
-                .flatten()
-                .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
-                .any(|entry| !ours.contains(entry.file_name().to_string_lossy().as_ref())),
+            Ok(mut entries) => entries.any(|entry| {
+                let Ok(entry) = entry else { return true };
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                !name.starts_with('.') && !ours.contains(name.as_ref())
+            }),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
             Err(_) => true,
         };
         if others {
-            // The homes are the default Platform's alone: one with a data
-            // directory keeps its own there.
-            let data = "/var/lib/self-host/native-data";
-            if Path::new(data).exists() {
-                checked(privileged("rm").args(["-rf", data]), "removing native data")?;
-            }
             println!(
-                "Another Platform still runs native Applications; keeping native supervision."
+                "Another Platform may still run native Applications. Keeping native supervision."
             );
             return Ok(());
         }
-        if Path::new("/etc/systemd/system/self-host-native.service").exists() {
-            println!("Removing self-host-native.service...");
-            checked(
-                privileged("systemctl").args(["disable", "--now", "self-host-native.service"]),
-                "stopping self-host-native.service",
-            )?;
-            checked(
-                privileged("rm").args(["-f", "/etc/systemd/system/self-host-native.service"]),
-                "removing self-host-native.service",
-            )?;
-            let _ = privileged("systemctl").arg("daemon-reload").status();
-        }
-        for dir in ["/var/lib/self-host", "/usr/libexec/self-host"] {
-            if Path::new(dir).exists() {
+        remove_unit("native", |name, unit| {
+            let expected = format!(" native-scan --root {}/native", root.display());
+            root.ends_with(name)
+                && unit.lines().any(|line| {
+                    line.strip_prefix("ExecStart=")
+                        .and_then(|start| start.strip_suffix(&expected))
+                        .is_some_and(|program| crate::compat::platform_binary(Path::new(program)))
+                })
+        })?;
+        for dir in [
+            root.join("native"),
+            root.join("native-data"),
+            PathBuf::from("/usr/libexec/self-host"),
+        ] {
+            if dir.try_exists()? {
                 checked(
-                    privileged("rm").args(["-rf", dir]),
-                    &format!("removing {dir}"),
+                    privileged("rm").arg("-rf").arg(&dir),
+                    &format!("removing {}", dir.display()),
                 )?;
             }
         }
@@ -761,15 +751,17 @@ fn untrust_ca(der: &[u8]) -> Result<()> {
         // marker in the data directory, which a failed run keeps, makes the
         // next run regenerate even though the anchor is already gone.
         let pending = crate::paths::platform_config_dir().join(".trust-refresh-pending");
-        let anchor = Path::new("/usr/local/share/ca-certificates/self-host-ca.crt");
-        let ours = std::fs::read(anchor)
-            .ok()
-            .and_then(|bytes| pem::parse(bytes).ok())
-            .is_some_and(|pem| pem.contents() == der);
-        if ours {
-            println!("Removing the Platform CA from the system trust store...");
-            std::fs::write(&pending, b"")?;
-            checked(privileged("rm").arg("-f").arg(anchor), "removing the CA")?;
+        for name in ["self-host-ca.crt", "hatago-ca.crt"] {
+            let anchor = Path::new("/usr/local/share/ca-certificates").join(name);
+            let ours = std::fs::read(&anchor)
+                .ok()
+                .and_then(|bytes| pem::parse(bytes).ok())
+                .is_some_and(|pem| pem.contents() == der);
+            if ours {
+                println!("Removing the Platform CA from the system trust store...");
+                std::fs::write(&pending, b"")?;
+                checked(privileged("rm").arg("-f").arg(&anchor), "removing the CA")?;
+            }
         }
         if pending.exists() {
             checked(
@@ -864,6 +856,45 @@ fn untrust_ca(der: &[u8]) -> Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+fn remove_unit(role: &str, owned: impl FnOnce(&str, &str) -> bool) -> Result<()> {
+    let units = Path::new("/etc/systemd/system");
+    let Some(name) = crate::host_layout::service(units, role)? else {
+        return Ok(());
+    };
+    let service = format!("{name}-{role}.service");
+    let path = units.join(&service);
+    if !owned(name, &std::fs::read_to_string(&path)?) {
+        anyhow::ensure!(role == "dns", "refusing to remove unrelated {service}");
+        return Ok(());
+    }
+    let other = if name == "hatago" {
+        "self-host"
+    } else {
+        "hatago"
+    };
+    let alias = units.join(format!("{other}-{role}.service"));
+    println!("Removing {service}...");
+    checked(
+        privileged("systemctl").args(["disable", "--now", &service]),
+        &format!("stopping {service}"),
+    )?;
+    if alias.is_symlink() {
+        checked(
+            privileged("rm").arg("-f").arg(&alias),
+            "removing service alias",
+        )?;
+    }
+    checked(
+        privileged("rm").arg("-f").arg(&path),
+        &format!("removing {service}"),
+    )?;
+    checked(
+        privileged("systemctl").arg("daemon-reload"),
+        "reloading systemd",
+    )
+}
+
 fn remove_host_dns(resolvers: &[PathBuf], suffix: Option<&str>) -> Result<()> {
     for resolver in resolvers {
         println!("Removing {}...", resolver.display());
@@ -875,21 +906,10 @@ fn remove_host_dns(resolvers: &[PathBuf], suffix: Option<&str>) -> Result<()> {
     // One unit routes one DNS Suffix; it is this Platform's when it routes
     // this Platform's.
     #[cfg(target_os = "linux")]
-    if let Some(suffix) = suffix
-        && std::fs::read_to_string("/etc/systemd/system/self-host-dns.service")
-            .is_ok_and(|unit| unit.contains(&format!(" ~{suffix}\n")))
-    {
-        println!("Removing self-host-dns.service...");
-        // Its ExecStop deletes the dummy link that carries the routing.
-        checked(
-            privileged("systemctl").args(["disable", "--now", "self-host-dns.service"]),
-            "stopping self-host-dns.service",
-        )?;
-        checked(
-            privileged("rm").args(["-f", "/etc/systemd/system/self-host-dns.service"]),
-            "removing self-host-dns.service",
-        )?;
-        let _ = privileged("systemctl").arg("daemon-reload").status();
+    if let Some(suffix) = suffix {
+        remove_unit("dns", |name, unit| {
+            crate::host_dns::managed_suffix(unit, name) == Some(suffix)
+        })?;
     }
     #[cfg(not(target_os = "linux"))]
     let _ = suffix;
@@ -919,6 +939,21 @@ mod tests {
             .collect();
         let marked = "# Managed by self-host; re-run 'self-host setup-dns' to change it.\nnameserver 127.0.0.1\n";
         assert!(ours(marked, Some("home.lan"), Some("home.lan"), &local));
+        for name in ["hatago", "self-host"] {
+            for marker in [
+                format!("# Managed by {name}; re-run '{name} setup-dns' to change it."),
+                format!("# {name}: routes home.lan to this Host"),
+            ] {
+                assert!(ours(&marker, Some("home.lan"), Some("home.lan"), &local));
+                assert!(!ours(&marker, Some("other.lan"), Some("home.lan"), &local));
+            }
+        }
+        assert!(!ours(
+            "# personal hatago resolver",
+            Some("home.lan"),
+            Some("home.lan"),
+            &local
+        ));
         // Another Platform's, marked the same way, for its own Suffix.
         assert!(!ours(marked, Some("other.lan"), Some("home.lan"), &local));
         // The installer's file for the current suffix, before it was marked.

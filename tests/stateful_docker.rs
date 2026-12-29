@@ -4,11 +4,11 @@
 
 #![cfg(target_os = "linux")]
 
-use self_host::compose_app::{ComposeDefinition, RenderOverrides, Resolution};
-use self_host::connectivity::{NativeEndpoint, NetworkPlan};
-use self_host::docker::{ApplicationContainer, CliDocker, DockerRuntime};
-use self_host::native::{ProvisionRequest, identity::account_name_for, provision};
-use self_host::store::VariableDelivery;
+use hatago::compose_app::{ComposeDefinition, RenderOverrides, Resolution};
+use hatago::connectivity::{NativeEndpoint, NetworkPlan};
+use hatago::docker::{ApplicationContainer, CliDocker, DockerRuntime};
+use hatago::native::{ProvisionRequest, identity::account_name_for, provision};
+use hatago::store::VariableDelivery;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
@@ -40,8 +40,11 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         assert_eq!(
-            std::env::var("SELF_HOST_DISPOSABLE_DOCKER").as_deref(),
-            Ok("1"),
+            hatago::compat::DISPOSABLE_DOCKER
+                .value_str()
+                .unwrap()
+                .as_deref(),
+            Some("1"),
             "requires explicit disposable Host opt-in"
         );
         assert_eq!(

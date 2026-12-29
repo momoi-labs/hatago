@@ -9,11 +9,11 @@
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
-use self_host::docker::FakeDocker;
-use self_host::file_store::FileStateStore;
-use self_host::routes::FakeRoutes;
-use self_host::store::StateStore;
-use self_host::{build_app, routes};
+use hatago::docker::FakeDocker;
+use hatago::file_store::FileStateStore;
+use hatago::routes::FakeRoutes;
+use hatago::store::StateStore;
+use hatago::{build_app, routes};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -161,20 +161,20 @@ async fn concurrent_record_and_application_claims_have_one_winner() {
 async fn late_deploy_keeps_the_edited_namespace_on_disk() {
     let temp = TempDir::new("dns-late-deploy");
     let (app, store) = boot(&temp.state()).await;
-    let pending = self_host::apps::prepare_deploy_from_image(
+    let pending = hatago::apps::prepare_deploy_from_image(
         &store,
         "blog",
         "nginx",
         None,
-        self_host::apps::DeployOptions::default(),
+        hatago::apps::DeployOptions::default(),
     )
     .await
     .unwrap();
     let id = pending.record.id.clone();
-    let updated = self_host::apps::prepare_update(
+    let updated = hatago::apps::prepare_update(
         &store,
         &id,
-        self_host::apps::ApplicationUpdate {
+        hatago::apps::ApplicationUpdate {
             hostname: Some("news.home.lan".into()),
             ..Default::default()
         },
@@ -182,7 +182,7 @@ async fn late_deploy_keeps_the_edited_namespace_on_disk() {
     .await
     .unwrap();
     let routes = FakeRoutes::new();
-    self_host::apps::finish_deploy(&store, &FakeDocker::new(), &routes, updated)
+    hatago::apps::finish_deploy(&store, &FakeDocker::new(), &routes, updated)
         .await
         .unwrap();
     let (status, _) = call(
@@ -193,7 +193,7 @@ async fn late_deploy_keeps_the_edited_namespace_on_disk() {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
-    self_host::apps::finish_deploy(&store, &FakeDocker::new(), &routes, pending)
+    hatago::apps::finish_deploy(&store, &FakeDocker::new(), &routes, pending)
         .await
         .unwrap();
     drop(app);
@@ -208,12 +208,12 @@ async fn concurrent_route_updates_publish_the_latest_persisted_rules() {
     let temp = TempDir::new("route-order");
     let (old_router, store) = boot(&temp.state()).await;
     drop(old_router);
-    let table = self_host::proxy::RouteTable::new();
+    let table = hatago::proxy::RouteTable::new();
     let app = build_app(
         store.clone(),
         Arc::new(FakeDocker::new()),
         Arc::new(routes::ProxyRoutes::new(table.clone())),
-        self_host::metrics::Metrics::new(),
+        hatago::metrics::Metrics::new(),
     );
     let (_, created) = call(
         &app,
@@ -308,7 +308,7 @@ async fn boot(state: &Path) -> (Router, FileStateStore) {
         store.clone(),
         Arc::new(FakeDocker::new()),
         Arc::new(FakeRoutes::new()),
-        self_host::metrics::Metrics::new(),
+        hatago::metrics::Metrics::new(),
     );
     (app, store)
 }
@@ -442,7 +442,7 @@ async fn a_host_with_no_database_keeps_what_the_operator_deployed_across_a_resta
         store,
         Arc::new(FakeDocker::new()),
         Arc::new(routes::FakeRoutes::new()),
-        self_host::metrics::Metrics::new(),
+        hatago::metrics::Metrics::new(),
     );
 
     let (status, reread) = call(&app, "GET", &format!("/apps/id/{blog_id}"), None).await;
@@ -982,16 +982,16 @@ async fn audit_keeps_identity_and_history_after_deletion_and_restart() {
 async fn boot_recovered(state: &Path, docker: FakeDocker) -> (Router, FileStateStore) {
     let store = FileStateStore::open(state).expect("open the Platform state");
     store.initialize().await.unwrap();
-    let app = self_host::boot_app_with_vm_runtime(
+    let app = hatago::boot_app_with_vm_runtime(
         store.clone(),
         Arc::new(docker),
         Arc::new(FakeRoutes::new()),
-        self_host::metrics::Metrics::new(),
-        Arc::new(self_host::vms::LimaRuntime::default()),
-        Arc::new(self_host::dns_records::UnservedZone),
+        hatago::metrics::Metrics::new(),
+        Arc::new(hatago::vms::LimaRuntime::default()),
+        Arc::new(hatago::dns_records::UnservedZone),
         None,
         Default::default(),
-        self_host::ConsoleConfig::default(),
+        hatago::ConsoleConfig::default(),
     )
     .await;
     (app, store)
@@ -1001,8 +1001,8 @@ async fn boot_recovered(state: &Path, docker: FakeDocker) -> (Router, FileStateS
 /// half-done side effect is not repeated. Both keep their id and actor.
 #[tokio::test]
 async fn a_restart_requeues_pending_tasks_and_fails_running_ones() {
-    use self_host::audit::Subject;
-    use self_host::tasks::{Task, Work};
+    use hatago::audit::Subject;
+    use hatago::tasks::{Task, Work};
     let dir = TempDir::new("task-recovery");
     let (app, store) = boot(&dir.state()).await;
     let (status, blog) = call(
@@ -1091,7 +1091,7 @@ async fn a_restart_requeues_pending_tasks_and_fails_running_ones() {
     }));
     for event in &events {
         store
-            .put_audit_event(&self_host::store::AuditRow {
+            .put_audit_event(&hatago::store::AuditRow {
                 id: event["id"].as_str().unwrap().into(),
                 status: event["status"].as_str().unwrap().into(),
                 subject_kind: event["subject"]["kind"].as_str().unwrap().into(),
@@ -1169,7 +1169,7 @@ async fn a_failed_task_reports_its_reason() {
             ..FakeDocker::new()
         }),
         Arc::new(FakeRoutes::new()),
-        self_host::metrics::Metrics::new(),
+        hatago::metrics::Metrics::new(),
     );
     let (_, event) = call_task(
         &app,
