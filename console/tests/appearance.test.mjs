@@ -36,9 +36,9 @@ const appearance = {
   "data-mark-scope": "panels",
   "data-shadow-scope": "first",
   "data-mark-clearance": "normal",
-  "data-background-style": "solid",
-  "data-background-strength": "quiet",
-  "data-background-placement": "both",
+  "data-background-style": "ajiro",
+  "data-background-strength": "visible",
+  "data-background-placement": "outside",
   "data-diagram-background-style": "inherit",
   "data-diagram-background-strength": "inherit",
   "data-frame-detail": "medium",
@@ -145,9 +145,31 @@ test("Kiso cards include the shaped shadow paint layer", () => {
   assert.match(markup, /Panel content/);
 });
 
-test("the console frame sits on a flat backdrop", () => {
+test("the console and wizard backdrops paint the Kiso canvas", () => {
   const css = readFileSync(new URL("../src/console.css", import.meta.url), "utf8");
-  const backdrop = css.match(/body:has\(> #root > \.app-shell\) \{([^}]*)\}/)[1];
-  assert.match(backdrop, /background-color: var\(--color-surface\)/);
-  assert.doesNotMatch(backdrop, /background-image/);
+  const [, backdrop] = css.match(/body:has\(> #root > \.app-shell\)::before,\s*\.wizard-shell::before \{([^}]*)\}/);
+  for (const name of ["mask", "mask-color", "size", "repeat", "position", "opacity"]) {
+    assert.ok(backdrop.includes(`var(--canvas-${name})`), name);
+  }
+  assert.match(backdrop, /pointer-events: none/);
+  const [, wizard] = css.match(/\n\.wizard-shell \{([^}]*)\}/);
+  assert.doesNotMatch(wizard, /background-image/);
+  assert.doesNotMatch(css, /data:image|repeating-linear-gradient/);
+});
+
+test("muted text keeps its tone on the solid console frame", () => {
+  const css = readFileSync(new URL("../src/console.css", import.meta.url), "utf8");
+  const [, main] = css.match(/#root > \.app-shell > main \{([^}]*)\}/);
+  for (const name of ["muted", "subtle"]) {
+    assert.ok(main.includes(`--color-${name}-foreground: inherit`), name);
+  }
+});
+
+test("the gutter pattern goes away when the console has no gutters", () => {
+  const css = readFileSync(new URL("../src/console.css", import.meta.url), "utf8");
+  const hidden = String.raw`body:has\(> #root > \.app-shell\)::before[^{}]*\{ display: none; \}`;
+  assert.match(css, new RegExp(String.raw`\[data-console-width="100"\] ${hidden}`));
+  for (const query of ["(max-width: 1380px)", "print, (forced-colors: active)"]) {
+    assert.match(css, new RegExp(String.raw`@media ${query.replace(/[()]/g, "\\$&")} \{\s*(?:[^{}]*\{[^{}]*\}\s*)*?${hidden}`), query);
+  }
 });

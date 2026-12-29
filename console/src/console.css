@@ -51,7 +51,23 @@
 body:has(> #root > .app-shell) {
   background-color: var(--color-surface);
 }
+body:has(> #root > .app-shell)::before,
+.wizard-shell::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-color: var(--canvas-mask-color);
+  mask-image: var(--canvas-mask);
+  mask-size: var(--canvas-size);
+  mask-repeat: var(--canvas-repeat);
+  mask-position: var(--canvas-position);
+  opacity: var(--canvas-opacity);
+}
 #root > .app-shell {
+  position: relative;
+  z-index: 1;
   max-width: clamp(1380px, 75vw, 2880px);
   margin-inline: auto;
   min-height: 100dvh;
@@ -59,11 +75,21 @@ body:has(> #root > .app-shell) {
   border-inline: 1px solid var(--color-border);
   border-radius: 0;
 }
+#root > .app-shell > main {
+  --color-muted-foreground: inherit;
+  --color-subtle-foreground: inherit;
+}
 [data-console-width="50"] #root > .app-shell { max-width: 1380px; }
 [data-console-width="75"] #root > .app-shell { max-width: max(1380px, 75vw); }
 [data-console-width="100"] #root > .app-shell { max-width: none; border-inline: 0; }
+[data-console-width="100"] body:has(> #root > .app-shell)::before { display: none; }
 @media (max-width: 1380px) {
   #root > .app-shell { border-inline: 0; }
+  body:has(> #root > .app-shell)::before { display: none; }
+}
+@media print, (forced-colors: active) {
+  body:has(> #root > .app-shell)::before,
+  .wizard-shell::before { display: none; }
 }
 
 [data-visual-style="aresta"] .app-shell .sidebar .nav-item:is([aria-current="page"], .active),
@@ -79,15 +105,8 @@ body:has(> #root > .app-shell) {
   place-items: center;
   padding: var(--spacing-xl) var(--spacing-md);
   background-color: var(--color-surface);
-  background-image: repeating-linear-gradient(
-    -45deg,
-    transparent,
-    transparent 7px,
-    color-mix(in srgb, var(--color-border) 55%, transparent) 7px,
-    color-mix(in srgb, var(--color-border) 55%, transparent) 8px
-  );
 }
-.wizard-frame { width: min(620px, 100%); display: grid; gap: var(--spacing-md); }
+.wizard-frame { position: relative; z-index: 1; width: min(620px, 100%); display: grid; gap: var(--spacing-md); }
 .wizard-frame-compact { width: min(440px, 100%); }
 .wizard-card { display: flex; flex-direction: column; overflow: hidden; border-radius: 14px; }
 .wizard-frame:not(.wizard-frame-compact) .wizard-card { min-height: 520px; }
