@@ -295,6 +295,7 @@ These map the existing screens. They do not certify a full contract audit.
 | --- | --- | --- | --- |
 | `.list-filters` below 560px, `console.css` | The search and the select each take a full row. | The search and the select share one 36px row. Clear filters wraps to a second row. | The Operator compares every list with the Kiso CRUD list, whose filter row is one line at 390px. |
 | `#root > .app-shell`, `console.css` | The shell spans the full viewport width. | Centers the shell at the width chosen in Settings > General > Display (`Auto` by default) with sharp outer vertical borders on a flat `--color-surface` backdrop, keeping every inner page left-aligned under the breadcrumb. | Prevents tables and forms from sprawling on ultrawide monitors while letting the Operator pick the density, and keeps a single left axis across Overview, Lists, Create and Settings screens. |
+| `.app-shell .sidebar .nav-item` current page, `console.css` | Aresta fills the current destination with `--color-primary`. | The current destination uses `--color-accent-surface`, with `--color-primary` text in light and `--color-link` text in dark. | The primary action stays the only solid accent on a screen. |
 
 Existing contract gaps are not approved exceptions.
 

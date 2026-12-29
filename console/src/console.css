@@ -66,6 +66,12 @@ body:has(> #root > .app-shell) {
   #root > .app-shell { border-inline: 0; }
 }
 
+[data-visual-style="aresta"] .app-shell .sidebar .nav-item:is([aria-current="page"], .active),
+[data-visual-style="aresta"] .app-shell .sidebar .nav-item:is([aria-current="page"], .active):hover {
+  background-color: var(--color-accent-surface);
+  color: light-dark(var(--color-primary), var(--color-link));
+}
+
 /* Public device setup & operator onboarding wizard (shared cross-URL shell). */
 .wizard-shell {
   min-height: 100dvh;
