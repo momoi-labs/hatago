@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hatago — Brand Usage &amp; Application Guide</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background:#ffffff; color:#272727; padding:28px;
+    font-family: var(--font-sans, Inter, system-ui, -apple-system, sans-serif);
+    line-height: 1.45;
+  }
+  main { max-width:960px; margin:0 auto; display: grid; gap: 18px; }
+  .sec-title {
+    margin: 0 0 8px;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    opacity: 0.72;
+  }
+  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  @media (max-width: 620px) { .grid-2, .grid-3 { grid-template-columns: 1fr; } }
+  .panel {
+    border-radius: var(--radius, 12px);
+    padding: 16px;
+    display: grid;
+    gap: 12px;
+    align-content: start;
+  }
+  .light { background: #f4f5f5; color: #1E2D4A; border: 1px solid #dfe2e6; }
+  .dark  { background: #292929; color: #f4f5f5; border: 1px solid #3c3c3c; }
+  .paper { background: #F5EFE6; color: #1E2D4A; border: 1px solid #DFD5C5; }
+  .ink   { background: #14171F; color: #f4f5f5; border: 1px solid #2b3140; }
+  .meta {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 10.5px;
+    opacity: 0.72;
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  /* Console Sidebar Mockup */
+  .app-mock {
+    display: grid;
+    grid-template-columns: 158px 1fr;
+    border-radius: 10px;
+    overflow: hidden;
+    font-size: 11.5px;
+  }
+  .app-mock.l { border: 1px solid #dcdedf; background: #ffffff; color: #1f2328; }
+  .app-mock.d { border: 1px solid #383838; background: #1e1e1e; color: #e6e8eb; }
+  .sb { padding: 12px 10px; display: grid; gap: 10px; align-content: start; }
+  .app-mock.l .sb { background: #f4f5f5; border-right: 1px solid #e3e5e8; }
+  .app-mock.d .sb { background: #292929; border-right: 1px solid #383838; }
+  .sb-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 6px; }
+  .sb-head svg, .sb-head img { height: 22px; width: auto; display: block; }
+  .sb-item { padding: 5px 8px; border-radius: 6px; font-weight: 500; opacity: 0.78; }
+  .app-mock.l .sb-item.act { background: #e6e8ec; opacity: 1; color: #1E2D4A; }
+  .app-mock.d .sb-item.act { background: #36383d; opacity: 1; color: #ffffff; }
+  .sb-main { padding: 12px 14px; display: grid; gap: 8px; align-content: start; }
+  .rail-row { display: flex; align-items: center; gap: 10px; padding-top: 6px; border-top: 1px solid rgba(127,127,127,0.2); }
+  .rail-box {
+    width: 34px; height: 34px; border-radius: 8px;
+    display: grid; place-items: center;
+  }
+  .app-mock.l .rail-box { background: #f4f5f5; border: 1px solid #e3e5e8; }
+  .app-mock.d .rail-box { background: #292929; border: 1px solid #383838; }
+  .rail-box svg, .rail-box img { width: 20px; height: 20px; display: block; }
+
+  /* Scale ladder */
+  .scales { display: flex; align-items: flex-end; gap: 14px; flex-wrap: wrap; }
+  .sc { display: grid; justify-items: center; gap: 4px; }
+  .sc svg, .sc img { display: block; }
+
+  /* Tabs & iOS */
+  .tabs { display: grid; gap: 8px; }
+  .tab {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 7px 12px; border-radius: 8px; font-size: 12px; font-weight: 500;
+  }
+  .tab-l { background: #ffffff; color: #202124; border: 1px solid #d0d3d8; }
+  .tab-d { background: #1f1f1f; color: #e3e3e3; border: 1px solid #3a3a3a; }
+  .tab svg, .tab img { width: 16px; height: 16px; display: block; }
+
+  .ios-tile {
+    background: linear-gradient(135deg, #1b2842 0%, #0f172a 100%);
+    border-radius: 10px;
+    padding: 14px;
+    display: grid;
+    justify-items: center;
+    gap: 6px;
+    color: #f8fafc;
+  }
+  .ios-icon {
+    width: 56px; height: 56px; border-radius: 13px;
+    display: block; box-shadow: 0 6px 18px rgba(0,0,0,0.45);
+  }
+  .ios-lbl { font-size: 11px; font-weight: 500; opacity: 0.92; }
+
+  /* Monochrome & Print */
+  .mono-stage { display: flex; align-items: center; justify-content: center; gap: 18px; padding: 10px 4px; }
+  .mono-stage svg, .mono-stage img { height: 42px; width: auto; display: block; }
+
+  /* Swatches */
+  .swatches { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  @media (max-width: 620px) { .swatches { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .sw {
+    display: flex; align-items: center; gap: 10px;
+    padding: 9px 10px; border-radius: 8px;
+    background: #ffffff; color: #1f2328; border: 1px solid #dfe2e6;
+  }
+  .sw-chip { width: 28px; height: 28px; border-radius: 6px; flex-shrink: 0; border: 1px solid rgba(0,0,0,0.12); }
+  .sw-info { display: grid; gap: 1px; font-size: 11px; }
+  .sw-name { font-weight: 600; }
+  .sw-hex { font-family: var(--font-mono, ui-monospace, monospace); font-size: 10px; opacity: 0.72; }
+
+  /* Rules Do/Dont */
+  .rule {
+    border-radius: 10px; padding: 12px 14px; display: grid; gap: 6px; font-size: 12px;
+  }
+  .do   { background: #eef7f1; color: #14432a; border: 1px solid #b7dfc5; }
+  .dont { background: #fdf0f0; color: #691919; border: 1px solid #f0bcbc; }
+  .rule ul { margin: 0; padding-left: 16px; display: grid; gap: 4px; }
+</style>
+</head>
+<body>
+<main>
+  <section>
+    <p class="sec-title">1 · Console Integration (Expanded Sidebar + Collapsed Rail · Light &amp; Dark)</p>
+    <div class="grid-2">
+      <div class="app-mock l">
+        <div class="sb">
+          <div class="sb-head"><img src="lockup.svg" alt="hatago" class="" style=""></div>
+          <div class="sb-item act">Overview</div>
+          <div class="sb-item">Applications</div>
+          <div class="sb-item">Databases</div>
+          <div class="sb-item">DNS &amp; Routes</div>
+        </div>
+        <div class="sb-main">
+          <strong style="font-size:12px;">Aresta Light (#f4f5f5)</strong>
+          <span style="font-size:11px;opacity:0.7;">Lockup 22–26px · Inter UI</span>
+          <div class="rail-row">
+            <div class="rail-box"><img src="mark.svg" alt="hatago mark" class="" style=""></div>
+            <span style="font-size:10.5px;opacity:0.7;">Collapsed rail<br><code>&lt;BrandMark /&gt;</code></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="app-mock d">
+        <div class="sb">
+          <div class="sb-head"><img src="lockup-dark.svg" alt="hatago dark" class="" style=""></div>
+          <div class="sb-item act">Overview</div>
+          <div class="sb-item">Applications</div>
+          <div class="sb-item">Databases</div>
+          <div class="sb-item">DNS &amp; Routes</div>
+        </div>
+        <div class="sb-main">
+          <strong style="font-size:12px;">Aresta Dark (#292929)</strong>
+          <span style="font-size:11px;opacity:0.7;">wght 570 · light-dark()</span>
+          <div class="rail-row">
+            <div class="rail-box"><img src="mark-dark.svg" alt="hatago mark dark" class="" style=""></div>
+            <span style="font-size:10.5px;opacity:0.7;">Collapsed rail<br><code>&lt;BrandMark /&gt;</code></span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <p class="sec-title">2 · Responsive Scale (64 → 16 px), Browser Tabs &amp; iOS Home Screen</p>
+    <div class="grid-3">
+      <div class="panel light">
+        <div class="meta"><span>Light Scale</span><span>mark → favicon</span></div>
+        <div class="scales">
+          <div class="sc"><img src="mark.svg" alt="" class="" style="width:64px;height:64px;"><span class="meta">64</span></div>
+          <div class="sc"><img src="mark.svg" alt="" class="" style="width:32px;height:32px;"><span class="meta">32</span></div>
+          <div class="sc"><img src="mark.svg" alt="" class="" style="width:24px;height:24px;"><span class="meta">24</span></div>
+          <div class="sc"><img src="favicon.svg" alt="" class="" style="width:16px;height:16px;"><span class="meta">16</span></div>
+        </div>
+      </div>
+
+      <div class="panel dark">
+        <div class="meta"><span>16 px Tabs</span><span>prefers-color-scheme</span></div>
+        <div class="tabs">
+          <span class="tab tab-l"><img src="favicon.svg" alt="" class="" style="">hatago console</span>
+          <span class="tab tab-d"><img src="favicon.svg" alt="" class="" style="">hatago console</span>
+        </div>
+      </div>
+
+      <div class="panel ink" style="padding:12px;">
+        <div class="ios-tile">
+          <img class="ios-icon" src="png/apple-touch-icon.png" alt="hatago iOS icon">
+          <span class="ios-lbl">hatago</span>
+        </div>
+        <div class="meta"><span>apple-touch-icon.png</span><span>180×180 opaque</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <p class="sec-title">3 · Clear Space, Vertical Stacked &amp; Monochrome (Print / Single-Ink)</p>
+    <div class="grid-3">
+      <div class="panel light" style="justify-items:center;">
+        <svg viewBox="0 0 384 300" style="width:100%;max-width:260px;height:auto;display:block;">
+      <rect x="1" y="1" width="382" height="298" rx="10" fill="none" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="6 4"/>
+      <rect x="64" y="22" width="256" height="256" fill="rgba(30,45,74,0.05)" stroke="#3b82f6" stroke-width="1.2" stroke-dasharray="4 4"/>
+      <g transform="translate(64,22)"><path fill="#8C755B" d="M 20.00 46.00 H 37.60 V 58.00 H 20.00 A 4.00 4.00 0 0 1 16.00 54.00 V 50.00 A 4.00 4.00 0 0 1 20.00 46.00 Z M 57.60 46.00 H 91.40 V 58.00 H 57.60 Z M 111.40 46.00 H 144.60 V 58.00 H 111.40 Z M 164.60 46.00 H 198.40 V 58.00 H 164.60 Z M 218.40 46.00 H 236.00 A 4.00 4.00 0 0 1 240.00 50.00 V 54.00 A 4.00 4.00 0 0 1 236.00 58.00 H 218.40 Z"/>
+<path fill="#1E2D4A" d="M 25.25 65.00 H 41.10 V 45.00 A 3.00 3.00 0 0 1 44.10 42.00 H 51.10 A 3.00 3.00 0 0 1 54.10 45.00 V 65.00 H 94.90 V 45.00 A 3.00 3.00 0 0 1 97.90 42.00 H 104.90 A 3.00 3.00 0 0 1 107.90 45.00 V 65.00 H 148.10 V 45.00 A 3.00 3.00 0 0 1 151.10 42.00 H 158.10 A 3.00 3.00 0 0 1 161.10 45.00 V 65.00 H 201.90 V 45.00 A 3.00 3.00 0 0 1 204.90 42.00 H 211.90 A 3.00 3.00 0 0 1 214.90 45.00 V 65.00 H 230.75 A 2.50 2.50 0 0 1 233.25 67.50 V 209.50 A 2.50 2.50 0 0 1 230.75 212.00 H 186.50 A 2.50 2.50 0 0 1 184.00 209.50 V 85.00 H 179.50 V 209.50 A 2.50 2.50 0 0 1 177.00 212.00 H 132.75 A 2.50 2.50 0 0 1 130.25 209.50 V 85.00 H 125.75 V 209.50 A 2.50 2.50 0 0 1 123.25 212.00 H 79.00 A 2.50 2.50 0 0 1 76.50 209.50 V 85.00 H 72.00 V 209.50 A 2.50 2.50 0 0 1 69.50 212.00 H 25.25 A 2.50 2.50 0 0 1 22.75 209.50 V 67.50 A 2.50 2.50 0 0 1 25.25 65.00 Z"/>
+<path fill="#F4C97A" d="M 72.00 177.61 L 71.30 178.30 L 60.70 167.70 L 72.00 156.39 L 72.00 137.61 L 60.70 126.30 L 71.30 115.70 L 72.00 116.39 Z M 102.61 147.00 L 76.50 173.11 L 76.50 151.89 L 81.39 147.00 L 76.50 142.11 L 76.50 120.89 Z M 179.50 174.00 L 138.00 174.00 L 138.00 159.00 L 179.50 159.00 Z M 198.00 159.00 L 198.00 174.00 L 184.00 174.00 L 184.00 159.00 Z"/></g>
+      <text x="32" y="154" text-anchor="middle" fill="#64748b" font-family="ui-monospace,monospace" font-size="13">¼w</text>
+      <text x="352" y="154" text-anchor="middle" fill="#64748b" font-family="ui-monospace,monospace" font-size="13">¼w</text>
+      <text x="192" y="16" text-anchor="middle" fill="#64748b" font-family="ui-monospace,monospace" font-size="12">min clear space = 64u (¼ mark)</text>
+      <text x="192" y="292" text-anchor="middle" fill="#64748b" font-family="ui-monospace,monospace" font-size="12">min size: 24 px (favicon below 24 px)</text>
+    </svg>
+      </div>
+
+      <div class="panel dark" style="justify-items:center;">
+        <div class="meta" style="width:100%;"><span>lockup-stacked-dark</span><span>420×340</span></div>
+        <img src="lockup-stacked-dark.svg" alt="" class="" style="height:126px;width:auto;display:block;">
+      </div>
+
+      <div class="panel paper" style="justify-items:center;">
+        <div class="meta" style="width:100%;"><span>Single-ink (evenodd)</span><span>print / embroidery</span></div>
+        <div class="mono-stage">
+          <img src="mark-mono.svg" alt="" class="" style="height:54px;width:auto;">
+        </div>
+        <img src="lockup-mono.svg" alt="" class="" style="height:36px;width:auto;display:block;">
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <p class="sec-title">4 · Official Palette &amp; Contrast (Kiso Aresta)</p>
+    <div class="swatches">
+      <div class="sw"><span class="sw-chip" style="background:#1E2D4A"></span><div class="sw-info"><span class="sw-name">Ai-iro Indigo (Light)</span><span class="sw-hex">#1E2D4A · 12.6:1 AAA</span></div></div>
+      <div class="sw"><span class="sw-chip" style="background:#283E66"></span><div class="sw-info"><span class="sw-name">Ai-iro Indigo (Dark)</span><span class="sw-hex">#283E66 · dark cloth</span></div></div>
+      <div class="sw"><span class="sw-chip" style="background:#8C755B"></span><div class="sw-info"><span class="sw-name">Cedar Rod (Light)</span><span class="sw-hex">#8C755B · light rod</span></div></div>
+      <div class="sw"><span class="sw-chip" style="background:#B89F82"></span><div class="sw-info"><span class="sw-name">Cedar Rod (Dark)</span><span class="sw-hex">#B89F82 · dark rod</span></div></div>
+      <div class="sw"><span class="sw-chip" style="background:#F4C97A"></span><div class="sw-info"><span class="sw-name">Lantern Gold</span><span class="sw-hex">#F4C97A / #F7D48C · &gt;_</span></div></div>
+      <div class="sw"><span class="sw-chip" style="background:#F4F5F5"></span><div class="sw-info"><span class="sw-name">Wordmark Dark</span><span class="sw-hex">#F4F5F5 · 13.4:1 AAA</span></div></div>
+    </div>
+  </section>
+
+  <section>
+    <p class="sec-title">5 · Do &amp; Don&apos;t</p>
+    <div class="grid-2">
+      <div class="rule do">
+        <strong>Do</strong>
+        <ul>
+          <li>Always set <code>hatago</code> in lowercase, with the <code>h..baseline</code> body centered on the cloth.</li>
+          <li>Use <code>favicon.svg</code> below 24 px; use <code>mark.svg</code> at 24 px and above.</li>
+          <li>Use <code>mark-mono.svg</code> (3-panel carved cut) for single-ink print, stamps, or embroidery.</li>
+          <li>Keep Fraunces exclusive to the wordmark; product UI stays in Inter + JetBrains Mono.</li>
+        </ul>
+      </div>
+      <div class="rule dont">
+        <strong>Don&apos;t</strong>
+        <ul>
+          <li>Capitalize <code>Hatago</code> / <code>HATAGO</code> or shift the wordmark up to align with the wooden rod.</li>
+          <li>Shrink the full 4-panel mark with chichi loops to 16 px (loops collapse into subpixel noise).</li>
+          <li>Flatten the multi-color mark into one ink (slits cross the underscore and form a <code>+</code>).</li>
+          <li>Use Lantern Gold <code>#F4C97A</code> for text on light surfaces.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+</main>
+</body>
+</html>

@@ -72,7 +72,7 @@ export function DeviceSetup() {
   const originHost = window.location.host;
 
   useEffect(() => {
-    document.title = "Setting up self-host";
+    document.title = "Setting up hatago";
     void fetch("/setup/info", { cache: "no-store", credentials: "omit" })
       .then(async (response) => {
         if (!response.ok) throw new Error("Setup unavailable");

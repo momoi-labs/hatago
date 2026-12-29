@@ -122,7 +122,7 @@ export function WizardCard({
               {isWizard ? (
                 <span className="wizard-brand">
                   <BrandSymbol />
-                  <span>Setting up self-host</span>
+                  <span>Setting up hatago</span>
                 </span>
               ) : (
                 <span className="wizard-lockup">

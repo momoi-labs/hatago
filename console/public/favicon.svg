@@ -1,6 +1,20 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="self-host">
-  <rect width="512" height="512" rx="112" fill="#0B0F14"/>
-  <g transform="translate(35.84 35.84) scale(0.86)">
-    <path fill="#D32F2F" d="M32.5 80.5Q256 136 479.5 80.5L450.25 139.75L441.25 139.75L441.25 157L70.75 157L70.75 139.75L61.75 139.75ZM58 195.25L454 195.25L454 235L58 235ZM117.4 150.25L165.7 150.25L133.75 431.5L73 431.5ZM346.3 150.25L394.6 150.25L439 431.5L378.25 431.5Z"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="hatago">
+  <title>hatago</title>
+  <style>
+    .plate { fill: #1E2D4A; }
+    .ring { fill: none; stroke: #4A6494; stroke-width: 10; }
+    .rod { fill: #C8B193; }
+    .cloth { fill: #2E4570; }
+    .ink { fill: #F7D48C; }
+    @media (prefers-color-scheme: dark) {
+      .plate { fill: #18253D; }
+      .ring { stroke: #6482B8; }
+      .cloth { fill: #2B426E; }
+    }
+  </style>
+  <rect class="plate" width="256" height="256" rx="56"/>
+  <rect class="ring" x="6" y="6" width="244" height="244" rx="50"/>
+  <path class="rod" d="M 46.10 62.76 H 209.90 A 3.90 3.90 0 0 1 213.80 66.66 V 71.34 A 3.90 3.90 0 0 1 209.90 75.24 H 46.10 A 3.90 3.90 0 0 1 42.20 71.34 V 66.66 A 3.90 3.90 0 0 1 46.10 62.76 Z"/>
+  <path class="cloth" d="M 46.10 83.04 H 209.90 A 2.34 2.34 0 0 1 212.24 85.38 V 194.58 A 2.34 2.34 0 0 1 209.90 196.92 H 189.62 A 2.34 2.34 0 0 1 187.28 194.58 V 100.20 H 179.48 V 194.58 A 2.34 2.34 0 0 1 177.14 196.92 H 78.86 A 2.34 2.34 0 0 1 76.52 194.58 V 100.20 H 68.72 V 194.58 A 2.34 2.34 0 0 1 66.38 196.92 H 46.10 A 2.34 2.34 0 0 1 43.76 194.58 V 85.38 A 2.34 2.34 0 0 1 46.10 83.04 Z"/>
+  <path class="ink" d="M 96.81 120.47 L 120.22 143.88 L 96.81 167.29 L 87.43 157.91 L 101.46 143.88 L 87.43 129.85 Z M 124.88 153.24 L 162.32 153.24 L 162.32 166.50 L 124.88 166.50 Z"/>
 </svg>

@@ -1,10 +1,21 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/png/banner-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/brand/png/banner-light.png">
+  <img src="docs/brand/png/banner-light.png" width="100%" alt="A traditional Japanese hatago roadside inn overlooking misty mountains, with a four-panel Kyoto indigo noren curtain bearing a golden terminal prompt.">
+</picture>
+
 <h1 align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/lockup-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="assets/brand/lockup-light.svg">
-    <img alt="self-host" src="assets/brand/lockup-light.svg" width="360">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/lockup-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/brand/lockup.svg">
+    <img alt="hatago" src="docs/brand/lockup.svg" width="280">
   </picture>
 </h1>
+
+<p align="center">
+  <strong>A home for your apps.</strong><br>
+  Self-hosted apps, databases, DNS and HTTPS for your local network, in one binary.
+</p>
 
 self-host runs on one machine on your LAN, called the Host. It gives each
 Application its own name, such as `https://blog.home.lan`, serves DNS and HTTPS
