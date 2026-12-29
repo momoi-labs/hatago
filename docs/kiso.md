@@ -112,21 +112,26 @@ Other components above live in `console/src/components/`.
   default-size header, full page width and start alignment. The console uses
   the default header variant. Login and setup keep the floating header,
   because they have no sidebar.
-- The console frame has sharp vertical borders on a flat `--color-surface`
-  backdrop, with no hatch. Settings > General > Display sets its width, and
-  `data-console-width` on `<html>` carries the choice: `auto` (default) is
-  `clamp(1380px, 75vw, 2880px)`, `50` is 1380px, `75` is
-  `max(1380px, 75vw)` and `100` fills the window with no side borders. The
-  borders also go away when the window is 1380px or narrower. The choice lives
-  in `localStorage` under `hatago-console-width`, applies at once with no Save
-  and is restored before first paint. Any value but `auto` counts as Changed.
+- The console frame has sharp vertical borders on a `--color-surface` backdrop.
+  The gutters outside the frame carry Kiso's `ajiro` weave
+  (`data-background-style="ajiro"`, `data-background-strength="visible"`,
+  `data-background-placement="outside"`), painted from the `--canvas-*`
+  properties with no pattern of our own. The frame itself stays solid, so
+  `main` keeps the muted text colors Kiso drops over a pattern. Login and setup
+  put the same weave behind the wizard card. Settings > General > Display sets
+  its width, and `data-console-width` on `<html>` carries the choice: `auto`
+  (default) is `clamp(1380px, 75vw, 2880px)`, `50` is 1380px, `75` is
+  `max(1380px, 75vw)` and `100` fills the window with no side borders or weave.
+  The borders and the weave also go away when the window is 1380px or narrower.
+  The choice lives in `localStorage` under `hatago-console-width`, applies at
+  once with no Save and is restored before first paint. Any value but `auto`
+  counts as Changed.
 - The DNS suffix is the breadcrumb root and links to the console
   home. Without a suffix the root reads "Console". Below 700px the
   breadcrumb shows only the current page. The lockup stands alone, with no
   suffix under it.
 - Use solid rounded frames across panels and controls (`data-frame-scope="all"`),
-  medium corners, no shadows, no corner marks, normal clearance, solid panels
-  and a solid background.
+  medium corners, no shadows, no corner marks, normal clearance and solid panels.
 - A `Diagram` sets its own look: solid border, small rounded corners, no
   corner marks, quiet crosses, orthogonal edges and the `stealth` arrowhead. It
   keeps `direction="right"`. `direction="grid"` needs bands of columns and
@@ -294,7 +299,7 @@ These map the existing screens. They do not certify a full contract audit.
 | Where | Kiso rule | Console rule | Why |
 | --- | --- | --- | --- |
 | `.list-filters` below 560px, `console.css` | The search and the select each take a full row. | The search and the select share one 36px row. Clear filters wraps to a second row. | The Operator compares every list with the Kiso CRUD list, whose filter row is one line at 390px. |
-| `#root > .app-shell`, `console.css` | The shell spans the full viewport width. | Centers the shell at the width chosen in Settings > General > Display (`Auto` by default) with sharp outer vertical borders on a flat `--color-surface` backdrop, keeping every inner page left-aligned under the breadcrumb. | Prevents tables and forms from sprawling on ultrawide monitors while letting the Operator pick the density, and keeps a single left axis across Overview, Lists, Create and Settings screens. |
+| `#root > .app-shell`, `console.css` | The shell spans the full viewport width. | Centers the shell at the width chosen in Settings > General > Display (`Auto` by default) with sharp outer vertical borders on a `--color-surface` backdrop with the `ajiro` canvas in the gutters, keeping every inner page left-aligned under the breadcrumb. | Prevents tables and forms from sprawling on ultrawide monitors while letting the Operator pick the density, and keeps a single left axis across Overview, Lists, Create and Settings screens. |
 | `.app-shell .sidebar .nav-item` current page, `console.css` | Aresta fills the current destination with `--color-primary`. | The current destination uses `--color-accent-surface`, with `--color-primary` text in light and `--color-link` text in dark. | The primary action stays the only solid accent on a screen. |
 
 Existing contract gaps are not approved exceptions.
