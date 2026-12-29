@@ -169,8 +169,8 @@ never returns tokens in connection metadata, Application responses or task paylo
 3. Select GitHub. Leave the organization empty for a personal registration,
    or enter an organization where you can register an App.
 4. Select **Create GitHub App**. Choose a unique App name in GitHub and finish
-   registration. Keep the popup open until self-host closes it automatically.
-5. Return to self-host and select **Connect Git**. Install the App on the
+   registration. Keep the popup open until hatago closes it automatically.
+5. Return to hatago and select **Connect Git**. Install the App on the
    intended account, select its repositories, then authorize the account in
    the same popup.
 
@@ -192,7 +192,7 @@ You are done when the saved connection appears and its repository list loads.
 2. Enter the current console URL, ending in `/console/`. Keep this browser
    origin when connecting accounts.
 3. Create a confidential OAuth application on GitLab.com. Register the exact
-   callback URL shown by self-host, ending in `/source/authorization/callback`.
+   callback URL shown by hatago, ending in `/source/authorization/callback`.
 4. Enable `read_user`, `read_api` and `read_repository`. Copy the application
    ID and client secret into the setup dialog and save.
 5. Select **Connect Git**, choose GitLab, and authorize the requested read access.

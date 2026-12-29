@@ -17,7 +17,7 @@
   Self-hosted apps, databases, DNS and HTTPS for your local network, in one binary.
 </p>
 
-self-host runs on one machine on your LAN, called the Host. It gives each
+hatago runs on one machine on your LAN, called the Host. It gives each
 Application its own name, such as `https://blog.home.lan`, serves DNS and HTTPS
 for those names, and issues the certificates your devices trust. Nothing
 outside the Host is needed for that local setup.
@@ -57,7 +57,7 @@ outside the Host is needed for that local setup.
 
 ## How it fits together
 
-You run one daemon, `self-host serve`. It owns the DNS server, the proxy, the
+You run one daemon, `hatago serve`. It owns the DNS server, the proxy, the
 certificates and the state. For each Application it starts the runtime that
 fits: Docker for container Applications and managed databases, a supervisor for
 native Applications, and Lima for virtual machines on macOS.
@@ -69,7 +69,7 @@ flowchart LR
   upstream["Upstream DNS<br/>1.1.1.1 and 1.0.0.1"]
 
   subgraph host["Host"]
-    subgraph daemon["self-host serve"]
+    subgraph daemon["hatago serve"]
       api["Operator API and console<br/>port 3721, loopback only"]
       worker["Task worker"]
       dns["DNS server<br/>port 53"]
@@ -171,29 +171,36 @@ Install a newer release's file the same way to upgrade. Remove it with
 `sudo pacman -R self-host-bin`, `sudo apt remove self-host-bin`, or
 `sudo dnf remove self-host-bin`. AUR publication is disabled.
 
-Packages keep Platform State and install the binary, a capability-free native
-build copy and the s6 tools. They do not configure Docker, DNS, daemon startup
+Packages keep Platform State and install `/usr/bin/hatago`, `/usr/bin/self-host`
+(compatibility command), a capability-free native build copy
+(`/usr/libexec/self-host/native-source-build`) and the s6 tools
+(`/usr/libexec/self-host/s6`). They do not configure Docker, DNS, daemon startup
 or native supervision. After each install or upgrade, grant only the main
 binary the bind privilege with
-`sudo setcap cap_net_bind_service=+ep /usr/bin/self-host`, or use the systemd
+`sudo setcap cap_net_bind_service=+ep /usr/bin/hatago` (and
+`/usr/bin/self-host` if your unit still invokes it), or use the systemd
 setting described under [DNS](#dns).
 
-Native Applications on Linux need the `self-host-native.service` unit. The
-script installer creates it when you run it with `SELF_HOST_NATIVE=1`.
-Packages do not. See [docs/native-applications.md](docs/native-applications.md).
+Native Applications on Linux need `hatago-native.service` (or the preserved
+`self-host-native.service` on upgraded Hosts). The script installer creates it
+when you run it with `HATAGO_NATIVE=1`. Packages do not. See
+[docs/native-applications.md](docs/native-applications.md).
+
+Upgrading an existing `self-host` Host? See
+[docs/upgrade-to-hatago.md](docs/upgrade-to-hatago.md).
 
 Supported platforms: macOS (Apple Silicon) and Linux (amd64 and
 arm64).
 
 ## Quick start
 
-On Linux, or with the script installer and `SELF_HOST_BINARY_ONLY=1`:
+On Linux, or with the script installer and `HATAGO_BINARY_ONLY=1`:
 
 ```bash
-self-host init
-self-host serve # keep running; use another terminal for the next command
-self-host setup-dns # Linux with systemd-resolved; the macOS installer does this
-self-host trust-ca # trust the Platform CA; the macOS installer does this
+hatago init
+hatago serve # keep running; use another terminal for the next command
+hatago setup-dns # Linux with systemd-resolved; the macOS installer does this
+hatago trust-ca # trust the Platform CA; the macOS installer does this
 ```
 
 Then open `https://console.<your-dns-suffix>`, which is `https://console.home.lan`
@@ -204,34 +211,34 @@ passkey. To
 choose the key, pass `--api-key`. For a local test:
 
 ```bash
-self-host init --dns prototype.lan --api-key local
+hatago init --dns prototype.lan --api-key local
 ```
 
 Running `init` again accepts the same key or no key. It rejects a different key
 without replacing the saved one. To print the saved key, run
-`self-host init --show-key`. That reads Platform State only, so it works while
+`hatago init --show-key`. That reads Platform State only, so it works while
 the daemon runs or stopped. After the first passkey login the key is retired,
 and `--show-key` says so.
 
 Deploy a container image or a Compose file from the CLI:
 
 ```bash
-self-host apps add --name blog --image nginx:alpine
-self-host apps add --name hermes --compose-file hermes.yml --web-port 9119
-self-host apps stop hermes && self-host apps start hermes
+hatago apps add --name blog --image nginx:alpine
+hatago apps add --name hermes --compose-file hermes.yml --web-port 9119
+hatago apps stop hermes && hatago apps start hermes
 ```
 
 The CLI also manages routes, Virtual machines and managed databases:
 
 ```bash
-self-host routes add-alias blog www.home.lan
-self-host routes add-path blog /api --strip-prefix
-self-host vms create --name workbench --ssh-key ~/.ssh/id_ed25519.pub
-self-host db create --name main && self-host db connect main --app blog
-self-host db backup enable main --keep-days 14
+hatago routes add-alias blog www.home.lan
+hatago routes add-path blog /api --strip-prefix
+hatago vms create --name workbench --ssh-key ~/.ssh/id_ed25519.pub
+hatago db create --name main && hatago db connect main --app blog
+hatago db backup enable main --keep-days 14
 ```
 
-Run `self-host <command> --help` for the rest. Native Applications are created
+Run `hatago <command> --help` for the rest. Native Applications are created
 in the console. The supported Compose subset is in
 [docs/compose-applications.md](docs/compose-applications.md), and the Hermes
 workflow is in [docs/hermes.md](docs/hermes.md).
@@ -243,20 +250,21 @@ TCP. On Linux it listens at the saved Host IP. On macOS it listens on every
 interface, because that is the only privileged bind the Operator gets there
 ([ADR-0017](docs/adr/0017-host-native-dns.md)). Names under the DNS Suffix
 resolve locally. Other names go to Cloudflare (`1.1.1.1` and `1.0.0.1`). The
-configuration is in `~/.config/self-host/dns.json`. Restart `serve` after you
+configuration is in `~/.config/hatago/dns.json` (or `~/.config/self-host/dns.json`
+on upgraded Hosts). Restart `serve` after you
 change it, and keep the Host IP fixed.
 
 On Linux, the installer grants the binary `CAP_NET_BIND_SERVICE`. For a binary
-built from source, run `sudo setcap cap_net_bind_service=+ep /path/to/self-host`
+built from source, run `sudo setcap cap_net_bind_service=+ep /path/to/hatago`
 after each rebuild. If you run the Platform as a systemd system unit under the
 Operator's account, add `AmbientCapabilities=CAP_NET_BIND_SERVICE` under
 `[Service]` instead. The installer does not configure Linux supervision.
 
-A minimal unit for `/etc/systemd/system/self-host.service`:
+A minimal unit for `/etc/systemd/system/hatago.service`:
 
 ```ini
 [Unit]
-Description=self-host platform daemon
+Description=hatago platform daemon
 After=network-online.target docker.service
 Wants=network-online.target
 Requires=docker.service
@@ -265,7 +273,7 @@ Requires=docker.service
 # The Operator's account: the daemon keeps its state in that home directory.
 User=operator
 AmbientCapabilities=CAP_NET_BIND_SERVICE
-ExecStart=/usr/bin/self-host serve
+ExecStart=/usr/bin/hatago serve
 Restart=always
 RestartSec=5
 LimitNOFILE=65536
@@ -274,13 +282,14 @@ LimitNOFILE=65536
 WantedBy=multi-user.target
 ```
 
-Replace `operator` with the account that ran `self-host` during setup.
+Replace `operator` with the account that ran `hatago` during setup.
 Each proxied connection uses one open file. `serve` raises its soft limit
 to the hard limit at start, and `LimitNOFILE` sets both, so a CDN that keeps
 many connections open cannot exhaust the systemd default of 1024.
 
-On Linux with systemd-resolved, `self-host setup-dns` installs
-`self-host-dns.service`. It routes only the DNS Suffix to the Host. The service
+On Linux with systemd-resolved, `hatago setup-dns` installs
+`hatago-dns.service` (or keeps `self-host-dns.service` with a `hatago-dns.service`
+alias on upgraded Hosts). It routes only the DNS Suffix to the Host. The service
 restores that route at boot and when systemd-resolved restarts. It does not
 depend on the binary or the worktree path. Run the command again to repair the
 configuration. `serve` warns when Host DNS does not resolve. Other Linux
@@ -294,15 +303,16 @@ Stop the daemon before you reset or uninstall. Remove the Host DNS configuration
 with:
 
 ```bash
-sudo systemctl disable --now self-host-dns.service    # Linux
-sudo rm /etc/systemd/system/self-host-dns.service
+sudo systemctl disable --now hatago-dns.service    # Linux (or self-host-dns.service on upgraded Hosts)
+sudo rm -f /etc/systemd/system/hatago-dns.service /etc/systemd/system/self-host-dns.service
 sudo systemctl daemon-reload
-sudo rm "/etc/resolver/<your-dns-suffix>"             # macOS
+sudo rm "/etc/resolver/<your-dns-suffix>"          # macOS
 ```
 
 ## Platform state
 
-Your configuration lives in `~/.config/self-host/state/`. The daemon keeps it in
+Your configuration lives in `~/.config/hatago/state/` on fresh Hosts (upgraded
+Hosts automatically keep using `~/.config/self-host/state/`). The daemon keeps it in
 one SQLite file, `platform.db`. Each Compose definition stays as a file under
 `applications/<id>/`. There is no database server to run. The console, the API
 and your saved settings work when Docker is missing or stopped.
@@ -310,7 +320,8 @@ and your saved settings work when Docker is missing or stopped.
 Docker runs the container Applications. The Platform's own proxy serves HTTP
 and HTTPS on ports 80 and 443.
 
-Backup, restore and upgrades are in [docs/operating.md](docs/operating.md).
+Backup, restore and upgrades are in [docs/operating.md](docs/operating.md) and
+[docs/upgrade-to-hatago.md](docs/upgrade-to-hatago.md).
 
 ## Operator account and passkeys
 
@@ -320,11 +331,12 @@ and has no password. API keys stay for machines: the CLI, MCP and agents.
 Passkeys work only at `https://console.<your-dns-suffix>/console`. A login on
 any other name, such as `localhost` or the tailnet name, is refused. The
 passkeys belong to that name, so changing the DNS Suffix voids every passkey.
-After a change, run `self-host account recover` and register a new one.
+After a change, run `hatago account recover` and register a new one.
 
 The first passkey is set up with the Platform's API key. The first passkey
 login retires that key for good: the Platform refuses it from then on, and does
-not take it back from `SELF_HOST_API_KEY` or `self-host init` after a restart.
+not take it back from `HATAGO_API_KEY` (or legacy `SELF_HOST_API_KEY`) or
+`hatago init` after a restart.
 After that, only a
 logged-in console session adds a passkey, and it asks the passkey you used to
 confirm. The account keeps at least one passkey. A synced passkey works on
@@ -342,14 +354,15 @@ The console offers to create one right after that login, or create one in
 Settings, API keys. Then run this on the Host and paste the key:
 
 ```bash
-self-host account use-key
+hatago account use-key
 ```
 
 It checks the key against the Platform and saves it in the CLI config.
 
 ### Serve passkeys on another name
 
-`SELF_HOST_CONSOLE_ORIGIN` replaces the console name with a full HTTPS origin,
+`HATAGO_CONSOLE_ORIGIN` (or legacy `SELF_HOST_CONSOLE_ORIGIN`) replaces the
+console name with a full HTTPS origin,
 such as `https://host.example.ts.net:8443`. Passkeys then belong to that name.
 Use it only when `console.<your-dns-suffix>` cannot reach the Host.
 
@@ -357,10 +370,10 @@ Use it only when `console.<your-dns-suffix>` cannot reach the Host.
 
 By default the daemon serves the console on `console.<your-dns-suffix>` (and
 the legacy `admin.` alias). For a Host that publishes Applications on the
-internet, two mutually exclusive flags on `self-host serve` control console
+internet, two mutually exclusive flags on `hatago serve` control console
 exposure without affecting Applications on ports 80 and 443:
 
-- **`self-host serve --tailnet-console`** serves the console only on the Host's
+- **`hatago serve --tailnet-console`** serves the console only on the Host's
   Tailscale name (`https://<host>.<tailnet>.ts.net/console`). It disables
   `console.<your-dns-suffix>`, `admin.<your-dns-suffix>` and the HTTP `/setup`
   page on the proxy, refuses requests to the tailnet name from peers outside
@@ -369,9 +382,9 @@ exposure without affecting Applications on ports 80 and 443:
   `sudo tailscale set --operator=$USER` once) and stops startup if the tailnet
   certificate cannot be obtained. Switching an existing Host to
   `--tailnet-console` changes the console address, so run
-  `self-host account recover` once on the Host to register a passkey on the
+  `hatago account recover` once on the Host to register a passkey on the
   tailnet name.
-- **`self-host serve --no-console`** disables the web console completely:
+- **`hatago serve --no-console`** disables the web console completely:
   console pages, browser passkey login, `console.<your-dns-suffix>`,
   `admin.<your-dns-suffix>` and HTTP `/setup` are not served. Published
   Applications, the loopback Operator API on port 3721 and tailnet agent access
@@ -383,7 +396,7 @@ If every passkey is lost, or the DNS Suffix changed, run this on the Host while
 the Platform runs, as the account the Platform runs under:
 
 ```bash
-self-host account recover
+hatago account recover
 ```
 
 It prints a setup key and the console address. The setup key works once, for
@@ -417,9 +430,9 @@ arg) and rebuilds it. Creating a key with that scope needs a passkey
 confirmation in the console. The console login refuses an agent key. Then, on a machine on the tailnet:
 
 ```bash
-export SELF_HOST_AGENT_KEY=...   # shown once, when the key is created
-claude mcp add --transport http self-host https://<host>.<tailnet>.ts.net/mcp \
-  --header "Authorization: Bearer ${SELF_HOST_AGENT_KEY}"
+export HATAGO_AGENT_KEY=...   # shown once, when the key is created
+claude mcp add --transport http hatago https://<host>.<tailnet>.ts.net/mcp \
+  --header "Authorization: Bearer ${HATAGO_AGENT_KEY}"
 ```
 
 Keep the CLI configuration, which holds the admin key, off machines where an
@@ -428,30 +441,30 @@ agent runs.
 ## Local HTTPS
 
 Bootstrap creates one private CA and a wildcard certificate for the chosen DNS
-Suffix. The CA stays the same until `self-host reset` removes the Platform.
+Suffix. The CA stays the same until `hatago reset` removes the Platform.
 
 Trust the CA on the Host:
 
 ```bash
-self-host trust-ca
+hatago trust-ca
 ```
 
 On another machine, configure its DNS first. Then install the binary only, and
-the public CA directly from the Host. Without `SELF_HOST_BINARY_ONLY=1`, the
+the public CA directly from the Host. Without `HATAGO_BINARY_ONLY=1`, the
 macOS installer would set that machine up as a Host:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/momoi-labs/self-host/main/install.sh | SELF_HOST_BINARY_ONLY=1 bash
-self-host trust-ca --from console.home.lan --fingerprint <sha256-from-host>
+curl -fsSL https://raw.githubusercontent.com/momoi-labs/self-host/main/install.sh | HATAGO_BINARY_ONLY=1 bash
+hatago trust-ca --from console.home.lan --fingerprint <sha256-from-host>
 ```
 
-Get the fingerprint that `self-host init` prints through a trusted channel. The
+Get the fingerprint that `hatago init` prints through a trusted channel. The
 command downloads only `/ca.pem`, and it refuses a mismatch before it changes
 the Consumer's trust store. Fully restart any browser that was open during the
 installation. Never copy `ca-key.pem` or `key.pem` to another device.
 
 The Host and every Consumer must resolve the DNS Suffix through the Platform's
-DNS. `self-host init` prints the exact Host command and the DNS address to set
+DNS. `hatago init` prints the exact Host command and the DNS address to set
 on the router or on each Consumer.
 
 ## Documentation
@@ -460,6 +473,8 @@ on the router or on each Consumer.
   describes upcoming work, not capabilities that already exist.
 - [CONTEXT.md](CONTEXT.md) defines the domain language.
 - [Operating the Platform](docs/operating.md) covers backup, restore and upgrades.
+- [Upgrading from self-host to hatago](docs/upgrade-to-hatago.md) covers
+  upgrading an existing `self-host` Host in place.
 - [The macOS Host](docs/macos-host.md) and
   [native Applications on macOS](docs/macos-native-applications.md).
 - [Native Applications on Linux](docs/native-applications.md).

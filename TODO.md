@@ -11,7 +11,7 @@ The [custom images TODO](docs/custom-images-todo.md) keeps the test
 history of the image prototype; items left unchecked there are superseded by
 those two issues.
 
-The macOS MVP will use launchd (a LaunchDaemon) to supervise self-host.
+The macOS MVP will use launchd (a LaunchDaemon) to supervise hatago.
 Host-level s6 support is outside the MVP.
 
 - [ ] Add s6 support to run and supervise Applications without containers after

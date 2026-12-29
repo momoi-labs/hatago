@@ -1,9 +1,12 @@
 # Operating the Platform
 
-Everything the Operator configured lives in one directory on the Host:
+Everything the Operator configured lives in one directory on the Host
+(`~/.config/hatago/` on fresh Hosts; upgraded `self-host` Hosts automatically
+continue using `~/.config/self-host/` in place — see
+[Upgrading from self-host to hatago](upgrade-to-hatago.md)):
 
 ```
-~/.config/self-host/
+~/.config/hatago/
 ├── state/                 # authoritative: everything the Operator configured
 │   ├── platform.db        # settings, credentials, Applications, Records, machines, images, audit
 │   ├── platform.lock
@@ -17,7 +20,7 @@ Everything the Operator configured lives in one directory on the Host:
 
 Only `state/` and `certs/` are authoritative. Everything else is rebuilt from
 them: routing on every deploy, and every running Application's route again on
-`self-host serve`. `dns.json` is written by `self-host init` and carries the
+`hatago serve`. `dns.json` is written by `hatago init` and carries the
 DNS Suffix plus the address policy — which addresses to `include` and which to
 `exclude`. The addresses themselves are not stored: the daemon scans the Host's
 interfaces every 30 seconds and publishes every LAN address that is actually
@@ -32,14 +35,14 @@ seconds, an optional description and the owner. To look inside, with the
 daemon stopped or not:
 
 ```bash
-sqlite3 ~/.config/self-host/state/platform.db 'select kind, id from records'
+sqlite3 ~/.config/hatago/state/platform.db 'select kind, id from records'
 ```
 
 The served Zone is memory. The daemon publishes every stored Record again on
 start, so a restore brings the names back with everything else in `state/`.
 
 The daemon is the only writer. `state/platform.lock` is held for as long as it
-runs, and a second `self-host serve` against the same directory is refused
+runs, and a second `hatago serve` against the same directory is refused
 rather than allowed to interleave writes. Read-only commands still work while
 it runs.
 
@@ -55,14 +58,15 @@ Application data to `<dir>/native-data`. Docker named volumes stay where
 Docker keeps them; move Docker's own `data-root` to put them elsewhere.
 
 Give it to every command that acts on that Platform, or set
-`SELF_HOST_DATA_DIR`. `install.sh` takes the same variable, and on macOS
+`HATAGO_DATA_DIR` (legacy `SELF_HOST_DATA_DIR` is also accepted). `install.sh`
+takes the same variable, and on macOS
 it also mounts a data directory outside your home into the Colima VM, where
 Compose bind mounts are resolved:
 
 ```bash
-self-host -D /srv/self-host init
-self-host -D /srv/self-host serve
-self-host -D /srv/self-host prune
+hatago -D /srv/hatago init
+hatago -D /srv/hatago serve
+hatago -D /srv/hatago prune
 ```
 
 Nothing is moved: without the flag, the Platform uses the default paths
@@ -77,8 +81,8 @@ For two Platforms on one machine, give each its own data directory and port,
 and move the second one's proxy off 80 and 443:
 
 ```bash
-SELF_HOST_PROXY_HTTP_PORT=18080 SELF_HOST_PROXY_HTTPS_PORT=18443 \
-  self-host -D /tmp/second serve --port 3722 --no-dns
+HATAGO_PROXY_HTTP_PORT=18080 HATAGO_PROXY_HTTPS_PORT=18443 \
+  hatago -D /tmp/second serve --port 3722 --no-dns
 ```
 
 ## Application names
@@ -101,7 +105,7 @@ default is 30 days. A value saved there is the Operator's setting; the daemon
 flag outranks it:
 
 ```bash
-self-host serve --audit-events-max-age 90d
+hatago serve --audit-events-max-age 90d
 ```
 
 That is PostgreSQL's order, reduced to the levels that exist here: the default,
@@ -166,7 +170,7 @@ Refusals carry `{"error", "caused_by"}` and say which rule refused:
 | `409` | a second `A` Record for the same name | `'nas' already has an A Record` |
 | `409` | the name is an Application's Hostname or Alias | `'photos' is owned by Application 'Photos' (app-1); edit the Application instead` |
 | `409` | the name is a Virtual machine's | `'dev' is owned by Virtual machine 'dev' (env-1); it goes when the machine does` |
-| `412` | the Platform is not initialized | `platform is not initialized; run 'self-host init' first` |
+| `412` | the Platform is not initialized | `platform is not initialized; run 'hatago init' first` |
 
 The check runs in both directions: an Application or a machine cannot take a
 name a Record holds either, and their errors name the Record. Every create,
@@ -179,8 +183,8 @@ Record's key (`nas/A`) as its id; `GET /events` shows them as `create`,
 Stop the Platform, preview, then run the change:
 
 ```bash
-self-host change-suffix int.example.com --dry-run
-self-host change-suffix int.example.com
+hatago change-suffix int.example.com --dry-run
+hatago change-suffix int.example.com
 ```
 
 The dry run prints every change and writes nothing. It also works while the
@@ -198,13 +202,13 @@ Names outside the old suffix are left alone, and the old suffix stops
 answering at once: there is no alias for it.
 
 It does not rewrite variables or redirects. It lists the ones that mention the
-old suffix as warnings, by name only. Afterwards, run `self-host setup-dns`,
+old suffix as warnings, by name only. Afterwards, run `hatago setup-dns`,
 start the Platform, and point each device's DNS for the new suffix at the
 Host. To undo, stop the Platform and copy the saved directory back.
 
 ## Backup
 
-Copy `~/.config/self-host/`. `state/` and `certs/` are the parts that cannot be
+Copy `~/.config/hatago/` (or `~/.config/self-host/` on an upgraded Host). `state/` and `certs/` are the parts that cannot be
 regenerated: the Application IDs, the Operator's credentials and the CA the
 Consumers on the LAN already trust.
 
@@ -213,13 +217,13 @@ while the file is being read, and the copy would then hold half of it:
 
 ```bash
 # Linux
-systemctl --user stop self-host   # or however you supervise it
-tar czf self-host-backup.tar.gz -C ~/.config self-host
-systemctl --user start self-host
+systemctl --user stop hatago   # or however you supervise it
+tar czf hatago-backup.tar.gz -C ~/.config hatago
+systemctl --user start hatago
 
 # macOS
 sudo launchctl bootout system/dev.momoi.self-host
-tar czf self-host-backup.tar.gz -C ~/.config self-host
+tar czf hatago-backup.tar.gz -C ~/.config hatago
 sudo launchctl bootstrap system /Library/LaunchDaemons/dev.momoi.self-host.plist
 ```
 
@@ -232,7 +236,8 @@ Managed PostgreSQL has its own backups to an S3-compatible bucket. See
 
 ## Restore
 
-Stop the daemon, unpack the archive over `~/.config/self-host/`, and start it
+Stop the daemon, unpack the archive over `~/.config/hatago/` (or
+`~/.config/self-host/` on an upgraded Host), and start it
 again. Application IDs, credentials and the CA come back as they were, so
 containers keep their names, Consumers keep trusting the CA and the CLI keeps
 its key. Routing and rendered Compose projects are rebuilt on start; a restore
@@ -240,7 +245,7 @@ onto a Host with no Docker still gives you a readable console.
 
 Restoring onto a Host with a different LAN address needs nothing special: the
 daemon scans and publishes what the interfaces have. If an address you pinned
-with `--host-ip` is gone for good, re-run `self-host init` or remove it from
+with `--host-ip` is gone for good, re-run `hatago init` or remove it from
 `include` in `dns.json`.
 
 ## Removing an Application and cleaning up
@@ -253,7 +258,7 @@ Application's name. Over the API it is `DELETE /apps/id/<id>?delete_data=true`.
 An image another Application uses stays, and so does a custom image, which has
 its own delete.
 
-`self-host prune` removes what Applications that no longer exist left behind,
+`hatago prune` removes what Applications that no longer exist left behind,
 and Git builds that no deployment keeps any more. It lists each item and the
 space it frees, and asks before removing; `--force` skips the question.
 `GET /prune` shows the same list, and `POST /prune` runs it as a task whose
@@ -281,7 +286,7 @@ and `POST /schedules/<id>/run`.
 
 ## Uninstalling
 
-`self-host uninstall` removes everything the Platform created on the Host, so
+`hatago uninstall` removes everything the Platform created on the Host, so
 the next `init` starts from nothing:
 
 - every Application's containers, volumes, networks and project data, and the
@@ -290,9 +295,11 @@ the next `init` starts from nothing:
 - Virtual machines and their disks;
 - native Applications, their accounts and their data;
 - the Platform CA in the system trust store, and the host DNS routing:
-  `/etc/resolver` files on macOS, `self-host-dns.service` on Linux;
-- on Linux, in the default places, `self-host-native.service`,
-  `/var/lib/self-host` and the bundled s6;
+  `/etc/resolver` files on macOS, `hatago-dns.service` (or `self-host-dns.service`)
+  on Linux;
+- on Linux, in the default places, `hatago-native.service` (or
+  `self-host-native.service`), `/var/lib/hatago` (or `/var/lib/self-host`) and
+  the bundled s6;
 - the data directory, with the state, the CA and the API key.
 
 It lists what it will remove and asks; `--force` skips the question. It runs
@@ -306,19 +313,26 @@ stays until all of them have worked, since it is how a second run knows what
 is left.
 
 On macOS the native helper and its accounts belong to the whole Mac, so
-`self-host uninstall` removes this Platform's native Applications and their
+`hatago uninstall` removes this Platform's native Applications and their
 data, and `uninstall.sh` removes the helper with the accounts it kept.
 Deleting those accounts needs Full Disk Access, so run `uninstall.sh` from
 Terminal in the Mac's graphical session and allow it when asked. On Linux the
 shared native supervision goes only when no other Platform still uses it.
 
 The binary stays; remove it, or its package. On macOS, `uninstall.sh` runs
-`self-host uninstall` and then removes what `install.sh` set up: the
+`hatago uninstall` and then removes what `install.sh` set up: the
 LaunchDaemons, the native helper, socket_vmnet, the binary and the logs.
 
-`self-host reset` is narrower: the Applications' containers, volumes and
+`hatago reset` is narrower: the Applications' containers, volumes and
 networks, and the data directory. It refuses while Virtual machines or native
 Applications keep their data in a data directory you gave.
+
+## Upgrading from `self-host` to `hatago`
+
+Existing `self-host` Hosts upgrade in place without moving state, recreating
+containers, or restarting native Applications. See
+[Upgrading from self-host to hatago](upgrade-to-hatago.md) for supported
+upgrade paths, systemd alias adoption, verification, and rollback.
 
 ## Upgrading from a Platform that kept its state in JSON files
 
@@ -354,7 +368,7 @@ changes made after the upgrade are lost.
 
 Platforms up to 0.2.0-beta.2 kept their state in a `sf-system-db` container.
 This version cannot read that database, and it will not start an empty
-installation beside it. `self-host init` stops and tells you so.
+installation beside it. `hatago init` stops and tells you so.
 
 Export what is in there before clearing it. There is no automatic import:
 
@@ -368,8 +382,8 @@ the `compose` column), `application_env` and `api_keys`. Read it to re-create
 your Applications; then:
 
 ```bash
-self-host reset   # removes the containers, volumes and configuration directory
-self-host init
+hatago reset   # removes the containers, volumes and configuration directory
+hatago init
 ```
 
 Application IDs and the CA do not survive this. Consumers have to trust the new
@@ -431,7 +445,7 @@ the console; that is a new task.
 
 State that does not parse, or that a newer Platform wrote, stops the daemon
 with the file's path and the reason. It is never read as an empty installation.
-Restore from a backup, or `self-host reset` and start over.
+Restore from a backup, or `hatago reset` and start over.
 
 Durability is what the filesystem gives you. The database runs with
 `synchronous = FULL` and `fullfsync = ON`, so a commit is on the drive before

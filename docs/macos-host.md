@@ -66,13 +66,13 @@ them not obvious. They are in the prerequisites now, and in
 curl -fsSL https://raw.githubusercontent.com/momoi-labs/self-host/main/install.sh | bash
 ```
 
-1. Installs the `self-host` binary to `/usr/local/bin`, creating that
-   directory where the Mac does not have one.
+1. Installs the `hatago` binary (and the `self-host` compatibility command) to
+   `/usr/local/bin`, creating that directory where the Mac does not have one.
 2. Chooses a runtime. If `docker info` already works, it keeps what is there
    and says so: Docker Desktop and OrbStack start with a login session, so
    they do not meet the requirement. Otherwise, or with
-   `SELF_HOST_RUNTIME=colima`, it installs Colima, the Docker CLI and the
-   Compose plugin with Homebrew.
+   `HATAGO_RUNTIME=colima` (legacy `SELF_HOST_RUNTIME` also works), it installs
+   Colima, the Docker CLI and the Compose plugin with Homebrew.
 3. Writes a Colima template with `vmType: vz`, `mountType: virtiofs`, the
    Operator's home directory as a writable mount, and `network.dns` set to
    Cloudflare. Without that mount the VM shares nothing of the Mac and every
@@ -100,13 +100,13 @@ curl -fsSL https://raw.githubusercontent.com/momoi-labs/self-host/main/install.s
    the VM and then asks `colima status` whether it is still there. It exits
    when the answer is no, which is the signal `KeepAlive` acts on, and takes
    the VM down with it when launchd stops the job.
-6. Runs `self-host init`, which brings up the Platform Infra and detects the
-   LAN address. `SELF_HOST_IP` overrides the detection. If the Operator
+6. Runs `hatago init`, which brings up the Platform Infra and detects the
+   LAN address. `HATAGO_IP` (or legacy `SELF_HOST_IP`) overrides the detection. If the Operator
    answered yes to the public DNS zone question, it then saves the zone and
    the deSEC token the same way the Settings card does
    ([public suffix mode](public-certificates.md#public-suffix-mode)).
 7. Writes `/etc/resolver/<suffix>` so the Mac resolves its own Hostnames.
-8. Runs `self-host trust-ca`, so the Host's own browser opens
+8. Runs `hatago trust-ca`, so the Host's own browser opens
    `https://console.<suffix>` without a warning. The System Keychain refuses
    this over SSH, where nobody can authorize it; the installer then warns and
    carries on. For browser trust, run the command in Terminal in the Mac's
@@ -114,15 +114,16 @@ curl -fsSL https://raw.githubusercontent.com/momoi-labs/self-host/main/install.s
    through a root LaunchDaemon does not supply that authorization, as
    [tested on macOS 26.5.2](research/macos-headless-ca-trust.md).
    The daemon and CLI can operate headlessly. The CLI loads the local CA
-   from `~/.config/self-host/certs/ca.pem` for `apps` and `logs`, preserving
+   from `~/.config/hatago/certs/ca.pem` (or `~/.config/self-host/certs/ca.pem`
+   on upgraded Hosts) for `apps` and `logs`, preserving
    certificate and hostname verification without requiring `SSL_CERT_FILE`
    or System Keychain trust. If no local CA exists, it uses system trust.
-   Each Consumer trusts the same CA once with `self-host trust-ca --from
+   Each Consumer trusts the same CA once with `hatago trust-ca --from
    console.<suffix> --fingerprint <sha256>`, using the fingerprint
-   `self-host init` printed. A macOS Consumer needs graphical authorization
+   `hatago init` printed. A macOS Consumer needs graphical authorization
    for its own System Keychain. Managed Macs can receive the CA through MDM.
 9. Installs `/Library/LaunchDaemons/dev.momoi.self-host.plist`: the Platform,
-   `self-host serve`, as the Operator's user, at boot, kept alive. The daemon
+   `hatago serve`, as the Operator's user, at boot, kept alive. The daemon
    starts DNS from `dns.json`, opens its state directory and serves the API,
    none of which needs Docker. Bringing the Platform Infra up runs alongside;
    a Docker that is still starting delays HTTPS and Applications, not the
@@ -228,12 +229,12 @@ faster:
 | --- | --- |
 | Colima VM and Docker daemon | `dev.momoi.self-host.colima` LaunchDaemon |
 | Bridged network for machines | `dev.momoi.self-host.vmnet` LaunchDaemon, as root |
-| Platform Infra containers | Docker's `unless-stopped` restart policy, and `self-host serve` as a fallback |
+| Platform Infra containers | Docker's `unless-stopped` restart policy, and `hatago serve` as a fallback |
 | DNS | The Platform daemon, before Docker is available |
-| Platform state | Files under `~/.config/self-host/state/`; the daemon reads them at startup |
+| Platform state | Files under `~/.config/hatago/state/` (or `~/.config/self-host/state/` on upgraded Hosts); the daemon reads them at startup |
 | The Platform | `dev.momoi.self-host` LaunchDaemon |
 | Application containers | Docker's `unless-stopped` restart policy; the Platform sets it on every Compose service that has none |
-| Application routes | `self-host serve` republishes every running Application's route on start |
+| Application routes | `hatago serve` republishes every running Application's route on start |
 | Stopped Applications | Stay stopped: `unless-stopped` does not restart a stopped container, and the Platform withdraws the route |
 
 ## Starting over
@@ -246,13 +247,15 @@ curl -fsSL https://raw.githubusercontent.com/momoi-labs/self-host/main/uninstall
 ```
 
 It removes every LaunchDaemon the installer wrote, every Platform and
-Application container, volume and network, `~/.config/self-host`, the CA in
+Application container, volume and network, `~/.config/hatago` (or
+`~/.config/self-host`), the CA in
 the System Keychain, `/etc/resolver/<suffix>`, `socket_vmnet` and its
-socket, the binary and the logs. It asks first, and `SELF_HOST_FORCE=1`
-skips that.
+socket, the binary and the logs. It asks first, and `HATAGO_FORCE=1` (or
+legacy `SELF_HOST_FORCE=1`) skips that.
 
 The Colima VM stays, because rebuilding it costs minutes and holds nothing of
-the Platform. `SELF_HOST_DELETE_VM=1` removes it too, for a run that has to
+the Platform. `HATAGO_DELETE_VM=1` (or legacy `SELF_HOST_DELETE_VM=1`) removes
+it too, for a run that has to
 prove the VM comes up from nothing. Homebrew and its packages are never
 touched, and a Consumer that trusted the CA still trusts it — remove it there
 as well.

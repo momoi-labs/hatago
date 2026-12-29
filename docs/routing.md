@@ -99,12 +99,12 @@ The proxy replaces `X-Real-IP` and `X-Forwarded-For` with the address of the
 connecting peer. If another proxy sits in front of the Host, trust only peers
 that overwrite `CF-Connecting-IP` with the client address.
 
-- `self-host serve --trust-cloudflare` trusts the built-in Cloudflare
+- `hatago serve --trust-cloudflare` trusts the built-in Cloudflare
   [IPv4](https://www.cloudflare.com/ips-v4) and
   [IPv6](https://www.cloudflare.com/ips-v6) ranges. The default is off.
-  Set `SELF_HOST_TRUST_CLOUDFLARE=true` for the same effect.
+  Set `HATAGO_TRUST_CLOUDFLARE=true` (or legacy `SELF_HOST_TRUST_CLOUDFLARE=true`) for the same effect.
 - `--trusted-proxy-cidrs 192.0.2.4/32,2001:db8::4/128` adds specific networks.
-  `SELF_HOST_TRUSTED_PROXY_CIDRS` takes the same comma-separated list.
+  `HATAGO_TRUSTED_PROXY_CIDRS` (or legacy `SELF_HOST_TRUSTED_PROXY_CIDRS`) takes the same comma-separated list.
 
 A trusted peer can supply one IP address in `CF-Connecting-IP`. A missing,
 invalid or repeated value falls back to the peer address. The proxy removes
@@ -128,7 +128,7 @@ loopback port (ADR-0039). Deploy one with `POST /apps`:
 }
 ```
 
-The CLI takes `self-host apps add --name router --upstream https://192.168.1.1 --pin <fingerprint>`.
+The CLI takes `hatago apps add --name router --upstream https://192.168.1.1 --pin <fingerprint>`.
 The upstream must be an RFC 1918 or IPv6 ULA address. Get the pin with:
 
 ```sh

@@ -83,7 +83,7 @@ a custom image:
    extension's package, for example `postgresql-19-pgvector`. Then **Save and
    build**.
 3. Under **New database**, pick the image in the **Image** field. From the
-   CLI: `self-host db create --name main --major 17 --image <image name>`.
+   CLI: `hatago db create --name main --major 17 --image <image name>`.
 
 The Platform refuses an image that does not run the chosen major version. The
 image is chosen at creation and stays with the server.
@@ -126,7 +126,7 @@ bucket: physical backups of the whole server and every WAL segment since
 A restore makes a new server, at the latest state or at a time you pick.
 
 Each server has its own repository at `<prefix>/<database id>/`. Backups are
-not encrypted by self-host. Use a private bucket, and turn on the provider's
+not encrypted by hatago. Use a private bucket, and turn on the provider's
 encryption at rest when it has one.
 
 ### Set up
@@ -235,23 +235,23 @@ bucket answers again, so a long outage can fill the disk.
 ### CLI
 
 ```bash
-self-host db backup storage set --endpoint https://s3.example.com \
+hatago db backup storage set --endpoint https://s3.example.com \
   --region us-east-1 --bucket backups --prefix home \
   --access-key-id KEY --secret-access-key-file ./secret
-self-host db backup storage test
-self-host db backup window set --start 2 --hours 4
-self-host db backup enable main --keep-days 14
-self-host db backup now main --type full
-self-host db backup list main
-self-host db backup verify main
-self-host db backup restore main --as main-restored
-self-host db backup restore main --as main-monday --time 2026-11-09T14:30:00Z
-self-host db backup disable main
+hatago db backup storage test
+hatago db backup window set --start 2 --hours 4
+hatago db backup enable main --keep-days 14
+hatago db backup now main --type full
+hatago db backup list main
+hatago db backup verify main
+hatago db backup restore main --as main-restored
+hatago db backup restore main --as main-monday --time 2026-11-09T14:30:00Z
+hatago db backup disable main
 ```
 
 `storage set` takes `--no-verify-tls` for a self-signed certificate.
 Without `--secret-access-key-file`, the CLI reads the secret from
-`SELF_HOST_S3_SECRET_ACCESS_KEY` or asks for it without echo.
+`HATAGO_S3_SECRET_ACCESS_KEY` (or legacy `SELF_HOST_S3_SECRET_ACCESS_KEY`) or asks for it without echo.
 
 ## Logical import
 
@@ -272,7 +272,7 @@ places:
   time and the hash of its first and last MiB match. An upload nobody sent a
   byte to for a day is removed, file included. **Dismiss** removes it at once.
 - **Path on the Host:** a file, or a directory for a directory dump, that
-  already sits on the Host that runs self-host. The daemon reads it where it
+  already sits on the Host that runs hatago. The daemon reads it where it
   is and never moves or removes it.
 
 Any pg_dump format imports:
@@ -329,7 +329,7 @@ dump cut short rolls back instead of keeping its first half. Each output
 stream keeps its last MiB. A gzip-compressed SQL dump is unpacked
 in the container on the way in (`gzip --decompress --stdout | psql ...`); its
 type cannot be read from the file, so choose Plain SQL. A Host path is read on
-the machine that runs self-host, not the one with the browser.
+the machine that runs hatago, not the one with the browser.
 
 **All or nothing** is on by default: pg_restore runs with
 `--single-transaction --exit-on-error`, and psql with `ON_ERROR_STOP=1`
@@ -410,7 +410,7 @@ enter Task payloads, process arguments or audit responses.
 ## Disposable acceptance test
 
 On an isolated Linux Host with Docker and the updated daemon running, set
-`SELF_HOST_TEST_URL` to its loopback API and `SELF_HOST_TEST_KEY` to its key.
+`HATAGO_TEST_URL` to its loopback API and `HATAGO_TEST_KEY` to its key.
 Run `python3 scripts/test-managed-postgres.py`. The script creates synthetic
 PostgreSQL 18 fixtures, checks the versioned volume layout, persistence through
 restart and recreation, private credentials, import and revocation, then removes
@@ -418,11 +418,11 @@ only what it created. It retains failed fixtures for diagnosis.
 
 For backups, run `python3 scripts/test-postgres-backups.py` with the same
 environment against a Host that has no backup storage. It needs `openssl`. It
-starts its own S3 server in Docker (`SELF_HOST_TEST_S3_IMAGE`, default
+starts its own S3 server in Docker (`HATAGO_TEST_S3_IMAGE`, default
 `versity/versitygw`) behind a TLS proxy with a self-signed certificate, turns
 backups on for a new server, verifies the latest backup and restores to a time
 between two rows into a new server. The database containers must reach the
-proxy on an address of the Host. Set `SELF_HOST_TEST_S3_ADDRESS` when a
+proxy on an address of the Host. Set `HATAGO_TEST_S3_ADDRESS` when a
 firewall blocks the default one.
 
 With native supervision and `postgresql-client` installed, run

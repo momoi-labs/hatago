@@ -1,7 +1,7 @@
 # Compose Applications
 
 An Application can be defined as a Docker Compose file supplied through the
-console, the API or `self-host apps add --compose-file` (ADR-0014). The
+console, the API or `hatago apps add --compose-file` (ADR-0014). The
 Platform does not run the file as written. It reads a documented subset,
 refuses anything outside it by name, and renders a project of its own. This
 page is that subset and what the rendered project looks like.
@@ -19,7 +19,7 @@ For an Application with id `k3n8qz4v2x1p` and a service called `hermes`:
 | Restart policy | `unless-stopped` when the service has none, so the Application returns after a reboot. |
 | DNS | When the Platform serves DNS, `dns` points at it (the Host address it listens on) unless the service sets its own, so names under the DNS Suffix, such as another Application's Hostname, resolve inside the container. Other names are forwarded upstream, and service names on the project's networks still resolve. Single-container Applications get the same through `docker run --dns`. On a Mac the address follows the Host's when it changes; running containers keep the one they started with until they are recreated. With `serve --no-dns`, nothing is added. |
 | Environment | Application Variables fill the file's `${VAR}` references. Applications created before this get every Variable on every service instead; see Variables below. |
-| Files | `~/.config/self-host/apps/<id>/compose.yml`, rendered again on every deploy. |
+| Files | `~/.config/hatago/apps/<id>/compose.yml` (or `~/.config/self-host/apps/<id>/compose.yml` on upgraded Hosts), rendered again on every deploy. |
 
 The rendered file is the one `docker compose` runs. The Operator's file is
 kept verbatim on the Application's row and is what the console edits.
@@ -40,7 +40,8 @@ loopback instead (ADR-0019): reachable by the proxy, and by nothing on the
 LAN. The port is chosen once and kept, and only the web target's service gets
 one.
 
-On each deploy, the Platform sets `SELF_HOST_PROXY_IP` to the gateway of
+On each deploy, the Platform sets `HATAGO_PROXY_IP` (and legacy
+`SELF_HOST_PROXY_IP`) to the gateway of
 `<project>_default` for Compose or the Application network for a single
 image. An explicit value in the service environment or Application Variables
 takes precedence. Internal-only providers have no default bridge.
@@ -86,8 +87,8 @@ or `volume`), `source`, `target` and `read_only`. Bind mounts also accept
 
 | Bind source | Host path |
 | --- | --- |
-| `~` or `~/.example` | `~/.config/self-host/apps/<id>/data/.example` |
-| `./config.json` | `~/.config/self-host/apps/<id>/data/config.json` |
+| `~` or `~/.example` | `~/.config/hatago/apps/<id>/data/.example` |
+| `./config.json` | `~/.config/hatago/apps/<id>/data/config.json` |
 | `/absolute/path` | The given Host path |
 
 Existing files remain files; directories remain directories. A missing
@@ -152,7 +153,7 @@ disabled.
 
 ## Variables
 
-Application Variables are set with `self-host apps env set` or on the
+Application Variables are set with `hatago apps env set` or on the
 console. The file reaches them with Compose's own syntax, and the Platform
 resolves the references itself when it reads the file (ADR-0030). Docker
 Compose never interpolates the rendered project: every `$` in it is written
