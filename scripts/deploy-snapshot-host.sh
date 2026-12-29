@@ -32,7 +32,8 @@ esac
 
 helper=/usr/libexec/self-host/native-source-build
 backup=/root/hatago.previous
-api="${HATAGO_API-${SELF_HOST_API-}}"
+api="${HATAGO_DEPLOY_API:-http://127.0.0.1:3721}"
+probe="${api%/}/console/"
 paths=("$helper" "$prefix/hatago" "$prefix/self-host")
 for dir in /usr/local/bin /usr/bin; do
 	[ "$dir" != "$prefix" ] || continue
@@ -48,11 +49,12 @@ done
 
 healthy() {
 	systemctl is-active --quiet "$unit" &&
-		curl -fs --max-time 3 -o /dev/null "${api:-http://127.0.0.1:3721}/console/"
+		curl -fs --max-time 3 -o /dev/null "$probe"
 }
 
 activate() {
 	systemctl restart "$unit" || return 1
+	echo "Probing $probe for $unit"
 	for ((attempt=0; attempt<30; attempt++)); do
 		if healthy; then
 			echo "$unit healthy"

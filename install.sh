@@ -33,6 +33,7 @@ DESEC_TOKEN=""
 COLIMA_DNS="1.1.1.1, 1.0.0.1"
 
 PLATFORM_LABEL="dev.momoi.self-host"
+NATIVE_LABEL="dev.momoi.self-host.native"
 COLIMA_LABEL="dev.momoi.self-host.colima"
 VMNET_LABEL="dev.momoi.self-host.vmnet"
 DAEMON_DIR="/Library/LaunchDaemons"
@@ -103,7 +104,8 @@ EOF
 			install_macos_helper
 		fi
 		if macos_platform_installed && macos_native_installed && macos_vmnet_installed; then
-			echo "Existing Mac Host detected. Kept launchd, Colima and resolvers in place."
+			ensure_macos_daemons
+			echo "Existing Mac Host detected. Kept launchd configuration, Colima and resolvers in place."
 			if [ "$UPDATE_MACOS_HELPER" != 1 ]; then
 				echo "Kept the native helper and s6. To replace them, rerun with HATAGO_UPDATE_MACOS_HELPER=1 and renew Full Disk Access."
 			fi
@@ -423,11 +425,18 @@ macos_platform_installed() {
 
 macos_native_installed() {
 	[ -x "$MAC_HELPER" ] && [ -x "$MAC_HELPER.s6/s6-svscan" ] &&
-		[ -f "$MAC_SUDOERS" ] && [ -f "$DAEMON_DIR/dev.momoi.self-host.native.plist" ]
+		[ -f "$MAC_SUDOERS" ] && [ -f "$DAEMON_DIR/$NATIVE_LABEL.plist" ]
 }
 
 macos_vmnet_installed() {
 	[ -f "$DAEMON_DIR/$VMNET_LABEL.plist" ] && [ -x "$SOCKET_VMNET_PREFIX/bin/socket_vmnet" ]
+}
+
+ensure_macos_daemons() {
+	local label
+	for label in "$NATIVE_LABEL" "$PLATFORM_LABEL" "$VMNET_LABEL"; do
+		sudo launchctl print "system/$label" >/dev/null 2>&1 || bootstrap_daemon "$label"
+	done
 }
 
 bootstrap_macos() {
@@ -453,6 +462,7 @@ bootstrap_macos() {
 		install_platform_daemon "$operator" "$home"
 	fi
 	if ! macos_vmnet_installed; then install_vmnet "$home"; fi
+	ensure_macos_daemons
 
 	echo
 	echo "=== Done ==="
@@ -476,6 +486,7 @@ prepare_macos_platform() {
 	local operator="$1" home="$2"
 	choose_runtime
 	if [ -f "$DAEMON_DIR/$COLIMA_LABEL.plist" ]; then
+		require_brew
 		sudo launchctl print "system/$COLIMA_LABEL" >/dev/null 2>&1 ||
 			sudo launchctl bootstrap system "$DAEMON_DIR/$COLIMA_LABEL.plist"
 	elif [ "$RUNTIME" = "colima" ]; then
@@ -1197,7 +1208,7 @@ check_native_macos_directory() {
 }
 
 install_macos_helper() {
-	local helper="$MAC_HELPER" label=dev.momoi.self-host.native
+	local helper="$MAC_HELPER"
 	[ -d "$tmpdir/s6" ] || { echo "A helper update requires the complete macOS release archive" >&2; exit 1; }
 	check_native_macos_directory /Library/PrivilegedHelperTools
 	local upgrading=""
@@ -1207,10 +1218,14 @@ install_macos_helper() {
 	# macOS ties a Full Disk Access grant to the helper's ad-hoc signature,
 	# which every release changes (#213).
 	if [ -n "$upgrading" ]; then
-		echo "If a native Application reads an external drive, grant Full Disk Access to"
-		echo "${helper} again in System Settings > Privacy & Security, then run"
-		echo "  sudo launchctl kickstart -k system/${label}"
-		echo "An upgrade drops that grant. See docs/macos-native-applications.md."
+		echo "Replacing the native helper drops its Full Disk Access grant."
+		echo "To restore access, add $helper in System Settings > Privacy & Security > Full Disk Access."
+		echo "After granting access, restart the native supervisor with"
+		echo "  sudo launchctl kickstart -k system/$NATIVE_LABEL"
+		if [ -f "$DAEMON_DIR/$NATIVE_LABEL.plist" ]; then
+			echo "Restarting the native supervisor with the updated helper..."
+			reload_daemon "$NATIVE_LABEL"
+		fi
 	fi
 }
 
@@ -1218,7 +1233,7 @@ install_native_macos() {
 	local operator="$1"
 	local helper="$MAC_HELPER"
 	local root="/Library/Application Support/self-host/native"
-	local label=dev.momoi.self-host.native
+	local label="$NATIVE_LABEL"
 	# Account names are interpolated only into sudoers, never into root commands.
 	[[ "$operator" =~ ^[a-zA-Z_][a-zA-Z0-9_-]*$ && "$operator" != root ]] || {
 		echo "invalid native Operator account" >&2; exit 1;
@@ -1345,6 +1360,11 @@ reload_daemon() {
 		sudo launchctl print "system/${label}" >/dev/null 2>&1 || break
 		sleep 1
 	done
+	bootstrap_daemon "$label"
+}
+
+bootstrap_daemon() {
+	local label="$1" attempt
 	for attempt in $(seq 1 5); do
 		if sudo launchctl bootstrap system "$DAEMON_DIR/${label}.plist"; then
 			sudo launchctl enable "system/${label}"
