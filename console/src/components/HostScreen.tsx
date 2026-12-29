@@ -28,7 +28,7 @@ export function HostScreen() {
   const active = status !== "idle";
 
   useEffect(() => {
-    document.title = "Host screen — self-host";
+    document.title = "Host screen — hatago";
     return () => end();
   }, []);
 
