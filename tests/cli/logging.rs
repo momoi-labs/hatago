@@ -165,6 +165,83 @@ fn explicit_log_format_wins_on_either_side_of_serve() {
     assert_eq!(event["target"], "hatago");
 }
 
+async fn serve_db_api(dir: &TempDir, api: axum::Router) -> tokio::task::JoinHandle<()> {
+    use serde_json::json;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let config = json!({
+        "api_base_url": format!("http://{}", listener.local_addr().unwrap()),
+        "api_key": "fixture"
+    });
+    std::fs::write(dir.0.join("config.json"), config.to_string()).unwrap();
+    tokio::spawn(async move { axum::serve(listener, api).await.unwrap() })
+}
+
+async fn run_db(dir: &TempDir, args: &[&str]) -> std::process::Output {
+    let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_hatago"));
+    cmd.arg("-D")
+        .arg(&dir.0)
+        .arg("db")
+        .args(args)
+        .kill_on_drop(true)
+        .env("RUST_LOG", "debug")
+        .env("NO_PROXY", "*");
+    tokio::time::timeout(Duration::from_secs(10), cmd.output())
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn postgres_app_connect_reports_the_failed_variable_task() {
+    use axum::{
+        Json, Router,
+        routing::{get, post},
+    };
+    use serde_json::json;
+
+    let dir = TempDir::new("app-connect");
+    let api = Router::new()
+        .route(
+            "/apps",
+            get(async || {
+                Json(json!([
+                    {"id": "db1", "name": "main", "managed_postgres": {"major": 18}},
+                    {"id": "app1", "name": "worker"}
+                ]))
+            }),
+        )
+        .route(
+            "/databases/db1/connections",
+            post(async || Json(json!({"connection_id": "current", "task_id": "connect"}))),
+        )
+        .route(
+            "/events",
+            get(async || {
+                Json(json!([
+                    {"id": "connect", "status": "completed"},
+                    {"id": "apply", "status": "failed", "error": {"error": "DATABASE_URL already exists"}}
+                ]))
+            }),
+        )
+        .route(
+            "/databases/db1",
+            get(async || {
+                Json(json!({"connections": [{
+                    "id": "current", "kind": "application", "consumer_application_id": "app1",
+                    "variable": "DATABASE_URL", "status": "failed", "task_id": "apply"
+                }]}))
+            }),
+        );
+    let server = serve_db_api(&dir, api).await;
+    let output = run_db(&dir, &["connect", "main", "--app", "worker"]).await;
+    server.abort();
+
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("DATABASE_URL already exists"), "{stderr}");
+}
+
 #[tokio::test]
 async fn postgres_host_client_stdout_only_reveals_the_url_on_request() {
     use std::sync::{
@@ -181,18 +258,7 @@ async fn postgres_host_client_stdout_only_reveals_the_url_on_request() {
 
     let dir = TempDir::new("host-client");
     let db = async |args: &[&str]| {
-        let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_hatago"));
-        cmd.arg("-D")
-            .arg(&dir.0)
-            .arg("db")
-            .args(args)
-            .kill_on_drop(true)
-            .env("RUST_LOG", "debug")
-            .env("NO_PROXY", "*");
-        let output = tokio::time::timeout(Duration::from_secs(10), cmd.output())
-            .await
-            .unwrap()
-            .unwrap();
+        let output = run_db(&dir, args).await;
         assert!(output.status.success(), "db {args:?} failed");
         String::from_utf8(output.stdout).unwrap()
     };
@@ -259,13 +325,7 @@ async fn postgres_host_client_stdout_only_reveals_the_url_on_request() {
             }),
         )
         .with_state(Arc::new(AtomicBool::new(false)));
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let config = json!({
-        "api_base_url": format!("http://{}", listener.local_addr().unwrap()),
-        "api_key": "fixture"
-    });
-    std::fs::write(dir.0.join("config.json"), config.to_string()).unwrap();
-    let server = tokio::spawn(async move { axum::serve(listener, api).await.unwrap() });
+    let server = serve_db_api(&dir, api).await;
 
     let connected = db(&[
         "connect",

@@ -400,37 +400,39 @@ async fn settle(
     earlier_task: Option<&str>,
 ) -> anyhow::Result<Value> {
     let path = format!("/databases/{}", segment(id));
-    tokio::time::timeout(Duration::from_secs(300), async {
-        loop {
-            let detail = api.get(&path, "Show failed").await?;
-            let current = detail["connections"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|c| c["id"].as_str() == Some(connection))
-                .ok_or_else(|| anyhow::anyhow!("Connection not found"))?;
-            let status = str(current, "status");
-            if status == goal {
-                return Ok(detail);
-            }
-            anyhow::ensure!(
-                goal != "ready" || !matches!(status, "revoking" | "revoked"),
-                "the connection was revoked before it became ready"
-            );
-            anyhow::ensure!(
-                status != "failed",
-                "the connection failed. Check 'hatago db show' and the console's Events"
-            );
-            if let Some(task) = current["task_id"].as_str()
-                && earlier_task != Some(task)
-            {
-                super::task_outcome(api, task, "Applying the connection Variable failed").await?;
-            }
-            tokio::time::sleep(Duration::from_secs(1)).await;
+    let started = tokio::time::Instant::now();
+    loop {
+        let detail = api.get(&path, "Show failed").await?;
+        let current = detail["connections"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|c| c["id"].as_str() == Some(connection))
+            .ok_or_else(|| anyhow::anyhow!("Connection not found"))?;
+        let status = str(current, "status");
+        if status == goal {
+            return Ok(detail);
         }
-    })
-    .await
-    .map_err(|_| anyhow::anyhow!("Timed out waiting for the connection to become {goal}"))?
+        let child_task = current["task_id"]
+            .as_str()
+            .filter(|&task| Some(task) != earlier_task);
+        if let Some(task) = child_task {
+            super::task_outcome(api, task, "Applying the connection Variable failed").await?;
+        }
+        anyhow::ensure!(
+            goal != "ready" || !matches!(status, "revoking" | "revoked"),
+            "the connection was revoked before it became ready"
+        );
+        anyhow::ensure!(
+            status != "failed",
+            "the connection failed. Check 'hatago db show' and the console's Events"
+        );
+        anyhow::ensure!(
+            child_task.is_some() || started.elapsed() < Duration::from_secs(300),
+            "Timed out waiting for the connection to become {goal}"
+        );
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
 }
 
 async fn connection_id(
