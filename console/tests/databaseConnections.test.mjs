@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { defaultDatabaseName, validDatabaseName } from "../src/lib/databaseName.ts";
-import { closesLoopback, connectionName, connectionOperationLabel, databaseUsage, importConsumerName, validHostClientName } from "../src/lib/databaseConnections.ts";
+import { closesLoopback, connectionName, connectionOperationLabel, databaseUsage, importConsumerName, importDestinationLabel, validHostClientName } from "../src/lib/databaseConnections.ts";
 
 const apps = [
   { id: "web", name: "mochi-cut", runtime: { kind: "container" } },
@@ -24,6 +24,13 @@ test("a connection is named after its Application or its Host client", () => {
   assert.equal(connectionName(application("1", "web"), apps), "mochi-cut");
   assert.equal(connectionName(application("1", "gone"), apps), "Removed application");
   assert.equal(connectionName(host("2", "sewa-controller"), apps), "sewa-controller");
+});
+
+test("import destinations tell an Application from a Host client with the same name and database", () => {
+  const named = [{ id: "sewa", name: "sewa-controller" }];
+  const database = "sewa_controller";
+  assert.equal(importDestinationLabel({ ...application("1", "sewa"), database }, named), "sewa_controller (sewa-controller, Application)");
+  assert.equal(importDestinationLabel({ ...host("2", "sewa-controller"), database }, named), "sewa_controller (sewa-controller, Host client)");
 });
 
 test("only an import without a connection has no consumer", () => {

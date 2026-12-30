@@ -1,4 +1,4 @@
-import type { App, DatabaseConnection } from "./types.js";
+import type { App, ConsumerDatabase, DatabaseConnection } from "./types.js";
 
 type ConsumerRef = Pick<DatabaseConnection, "consumer_application_id" | "kind" | "host_client">;
 
@@ -15,16 +15,20 @@ export function connectionName(connection: ConsumerRef, apps: Pick<App, "id" | "
   return apps.find((app) => app.id === connection.consumer_application_id)?.name ?? "Removed application";
 }
 
+export function importDestinationLabel(connection: ConsumerRef & Pick<DatabaseConnection, "database">, apps: Pick<App, "id" | "name">[]): string {
+  return `${connection.database} (${connectionName(connection, apps)}, ${isHostClient(connection) ? "Host client" : "Application"})`;
+}
+
 export function importConsumerName(item: { connection_id: string; consumer_application_id: string; consumer_name: string | null }, apps: Pick<App, "id" | "name">[]): string {
   return item.consumer_name
     ?? apps.find((app) => app.id === item.consumer_application_id)?.name
     ?? (item.connection_id ? "Removed consumer" : "No consumer");
 }
 
-export function databaseUsage(database: { consumers: string[]; host_clients?: string[] }, apps: Pick<App, "id" | "name">[]): string {
+export function databaseUsage(database: Pick<ConsumerDatabase, "consumers" | "host_clients">, apps: Pick<App, "id" | "name">[]): string {
   const names = [
     ...database.consumers.map((id) => apps.find((app) => app.id === id)?.name ?? "a removed application"),
-    ...(database.host_clients ?? []),
+    ...database.host_clients,
   ];
   return names.length ? `used by ${names.join(", ")}` : "not connected";
 }

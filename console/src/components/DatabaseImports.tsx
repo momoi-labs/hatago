@@ -41,7 +41,7 @@ import {
 import type { App, DatabaseConnection, DatabaseImport, Report } from "../lib/types.js";
 import { api, asReport, failureOf } from "../lib/api.js";
 import { detectFormat, type ArchiveFormat } from "../lib/archiveFormat.js";
-import { connectionName, importConsumerName } from "../lib/databaseConnections.js";
+import { connectionName, importConsumerName, importDestinationLabel } from "../lib/databaseConnections.js";
 import { validDatabaseName } from "../lib/databaseName.js";
 import { formatBytes } from "../lib/format.js";
 import { dismissUpload, onUploadFinished, retryUpload, startUpload, useImportUploads, type ImportTarget } from "../lib/importUploads.js";
@@ -207,7 +207,7 @@ export function DatabaseImports({ databaseId, apps, connections, imports, loadin
             <Select value={destination} onValueChange={setDestination} disabled={busy}>
               <FormField id="import-connection" label="Consumer database" hint={databases.error ? asReport(databases.error).error : undefined}><SelectTrigger><SelectValue placeholder="Choose a database" /></SelectTrigger></FormField>
               <SelectContent>
-                {connections.map((item) => <SelectItem key={item.id} value={`connection:${item.id}`}>{`${item.database} (${connectionName(item, apps)})`}</SelectItem>)}
+                {connections.map((item) => <SelectItem key={item.id} value={`connection:${item.id}`}>{importDestinationLabel(item, apps)}</SelectItem>)}
                 {standalone.map((database) => <SelectItem key={database.name} value={`database:${database.name}`}>{`${database.name} (not connected)`}</SelectItem>)}
                 <SelectItem value="new">A new database</SelectItem>
               </SelectContent>
