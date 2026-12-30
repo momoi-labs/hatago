@@ -1,11 +1,15 @@
 # Virtual machines
 
-A Virtual machine is a Lima instance on Apple's Virtualization framework
-([ADR-0023](adr/0023-virtual-machines-run-on-apple-virtualization.md)). It runs
-Ubuntu 24.04 or Oracle Linux 10 on its own kernel, with systemd, mise and T3 as native processes. The
-Platform manages only instances named `sf-dev-<id>`.
+A Virtual machine is a Lima instance: on Apple's Virtualization framework
+(`vz`) on macOS, or on QEMU (`qemu`, using KVM when `/dev/kvm` is available) on
+Linux ([ADR-0023](adr/0023-virtual-machines-run-on-apple-virtualization.md)).
+It runs Ubuntu 24.04, Ubuntu 26.04, Oracle Linux 10, or Arch Linux on its own
+kernel, with systemd, mise and T3 as native processes. The Platform manages
+only instances named `sf-dev-<id>`.
 
 ## What the Host needs
+
+### macOS
 
 ```sh
 brew install lima
@@ -13,8 +17,7 @@ brew install lima
 
 Lima is signed with the `com.apple.security.virtualization` entitlement and
 runs the machine directly on the hypervisor, so there is no Linux host in
-between. On a Linux Host, Lima uses `qemu` instead of `vz`, and the same runner
-serves both.
+between.
 
 The other half is the network the machine joins. `install.sh` builds
 `socket_vmnet` and installs a LaunchDaemon that bridges a vmnet interface onto
@@ -22,6 +25,38 @@ the Host's LAN interface, so a machine is a device on the LAN with an address
 of its own ([the bridged network](macos-host.md#the-bridged-network-for-machines)).
 That daemon runs as root, unmanaged, from boot; the Platform never needs
 `sudo` for it.
+
+### Linux
+
+Install Lima (`limactl`), QEMU (`qemu-system-x86_64` or `qemu-system-aarch64`),
+and on `aarch64` the UEFI firmware (`edk2-aarch64` / AAVMF). Access to
+`/dev/kvm` enables hardware acceleration; without it Lima falls back to TCG
+emulation.
+
+By default on Linux, Hatago auto-detects Lima's bridged network (`lima: bridged`,
+available in Lima v2.3+ via `lima-privileged-net`) when the Host has both:
+
+1. An existing Linux bridge matching `networks.bridged.interface` in
+   `$LIMA_HOME/_config/networks.yaml` (`br0` by default), created with
+   systemd-networkd, NetworkManager, or netplan.
+2. Active sudoers rules for Lima's network helper:
+
+```sh
+limactl sudoers > etc_sudoers.d_lima
+sudo install -o root -m 0440 etc_sudoers.d_lima /etc/sudoers.d/lima
+rm etc_sudoers.d_lima
+```
+
+Lima does not start `dnsmasq` in `bridged` mode, so it does not compete with
+the Platform's DNS on port 53.
+
+If no host bridge or sudoers rule is configured, Hatago automatically falls
+back to Lima's built-in user-mode networking so machines still boot without
+host bridge setup (for example on a VPS or a Wi-Fi host).
+
+`HATAGO_LIMA_NETWORK` (or legacy `SELF_HOST_LIMA_NETWORK`) overrides Linux
+network selection: `auto` (default), `none` (or `user`) to force user-mode
+networking, or a named network from `networks.yaml` (such as `bridged`).
 
 `HATAGO_LIMA_BIN` (or legacy `SELF_HOST_LIMA_BIN`) overrides the executable. Otherwise the Platform uses
 `/opt/homebrew/bin/limactl` on macOS when it is there, then `limactl` from
@@ -42,19 +77,22 @@ picks the image:
 
 | Base OS | `--os` | Image |
 |---|---|---|
-| Ubuntu 24.04 LTS | `ubuntu-24.04` (default) | Canonical's cloud image |
+| Ubuntu 26.04 LTS | `ubuntu-26.04` (default) | Canonical's Resolute cloud image |
+| Ubuntu 24.04 LTS | `ubuntu-24.04` | Canonical's Noble cloud image |
 | Oracle Linux 10 | `oracle-linux-10` | Oracle's OL10 Update 1 KVM template, the one Lima's `oraclelinux-10` template pins |
+| Arch Linux | `arch-linux` | Official Arch Linux cloud image (`x86_64`) and Arch Linux ARM Lima cloud image (`aarch64`) |
 
 The choice is made once. The OS is the disk, so a machine keeps it for life,
 and an update that asks for another is refused. A machine created before the
 choice existed runs Ubuntu.
 
-The provisioning script is the same for both. It installs the equivalent
-packages with `apt` or `dnf`, and on Oracle Linux it opens the web port in
-firewalld, which lets in only `ssh` otherwise. SELinux stays enforcing.
+The provisioning script is the same for all four. It installs the equivalent
+packages with `apt`, `dnf`, or `pacman`, and on Oracle Linux it opens the web
+port in firewalld, which lets in only `ssh` otherwise. SELinux stays enforcing.
 
 Custom commands run as written. A recipe that calls `apt-get` fails on Oracle
-Linux, and one that calls `dnf` fails on Ubuntu. Oracle's image is under the
+Linux or Arch Linux, and one that calls `dnf` or `pacman` fails on Ubuntu.
+Oracle's image is under the
 [Oracle Linux license](https://www.oracle.com/downloads/licenses/oracle-linux-license.html).
 
 The machine's name becomes its DNS name, `<name>.<suffix>`, so it has to be a
@@ -76,13 +114,19 @@ Booting an existing machine takes seconds.
 
 ## Reaching a machine
 
-A machine is a host on the LAN
+With a bridged network (`socket_vmnet` on macOS, or Lima's `bridged` network on
+Linux), a machine is a host on the LAN
 ([ADR-0025](adr/0025-names-are-records-and-a-machine-joins-the-lan.md)). It
 asks the router's DHCP server for an address like any other device in the
 house, the Platform reads the lease from the machine's `lima0` interface on
 each inspect, and keeps an `A` Record for `<name>.<suffix>` pointing at it.
 The machine's screen prints the three things you need, under its title: the
 name, the address the lease gave it, and the MAC.
+
+On a Linux Host without a bridged network, the machine runs on Lima's user-mode
+network instead: it has no LAN lease or DNS `A` Record, the console's Terminal
+tab opens a shell inside it directly, and its `ssh_command` and `web_url` keep
+Lima's loopback forwards (`127.0.0.1`).
 
 From any device that uses the Host as its DNS server
 ([configure another device](macos-host.md#configure-another-device)):

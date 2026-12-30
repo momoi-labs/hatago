@@ -73,8 +73,10 @@ import type {
 
 /** What the Operator picks from, in the order the form offers it. */
 const OS_LABELS: Record<BaseOs, string> = {
+  "ubuntu-26.04": "Ubuntu 26.04 LTS",
   "ubuntu-24.04": "Ubuntu 24.04 LTS",
   "oracle-linux-10": "Oracle Linux 10",
+  "arch-linux": "Arch Linux",
 };
 
 const demoConfig = (name: string): EnvironmentConfig => ({
@@ -82,7 +84,7 @@ const demoConfig = (name: string): EnvironmentConfig => ({
   cpus: 4,
   memory_gib: 8,
   disk_gib: 40,
-  os: "ubuntu-24.04",
+  os: "ubuntu-26.04",
   ssh_public_key: "ssh-ed25519 AAAA... operator@host",
   recipe: {
     name: "T3 Code",
@@ -220,7 +222,7 @@ function freshConfig(): EnvironmentConfig {
     cpus: 4,
     memory_gib: 8,
     disk_gib: 40,
-    os: "ubuntu-24.04",
+    os: "ubuntu-26.04",
     ssh_public_key: "",
     recipe: {
       name: "",
@@ -1381,7 +1383,7 @@ export function EnvironmentEditor({
           <FormField
             id="environment-setup"
             label="Custom commands"
-            hint="One command per line. Runs as root, with network, after the dependencies. This is where a shell installer or a system package goes: apt on Ubuntu, dnf on Oracle Linux."
+            hint="One command per line. Runs as root, with network, after the dependencies. This is where a shell installer or a system package goes: apt on Ubuntu, dnf on Oracle Linux, pacman on Arch Linux."
           >
             <ShellEditor
               id="environment-setup"

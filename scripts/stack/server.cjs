@@ -33,7 +33,8 @@ async function serve() {
   const child = spawn('/usr/bin/setpriv', ['--pdeathsig', 'TERM', bin, 'serve', '-D', data, '--no-dns'], {
     stdio: 'ignore',
     env: {
-      ...env, HATAGO_LISTEN: '127.0.0.1:' + api, HATAGO_PROXY_BIND_IP: '127.0.0.1',
+      ...env, PATH: env.PATH + ':/usr/local/bin:/usr/bin',
+      HATAGO_LISTEN: '127.0.0.1:' + api, HATAGO_PROXY_BIND_IP: '127.0.0.1',
       HATAGO_PROXY_HTTP_PORT: http, HATAGO_PROXY_HTTPS_PORT: https, HATAGO_CONSOLE_ORIGIN: origin
     }
   })

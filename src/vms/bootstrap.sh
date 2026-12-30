@@ -61,6 +61,7 @@ progress() { step="$1"; printf 'SF_STEP %s\n' "$step"; }
 # The machine answers to its own name, not Lima's `lima-<instance>`.
 # cloud-init set that one from Lima's meta-data, and keeps it only if told to.
 if test -n "$HATAGO_HOSTNAME"; then
+    install -d -m 0755 /etc/cloud/cloud.cfg.d
     printf 'preserve_hostname: true\n' > /etc/cloud/cloud.cfg.d/99-self-host-hostname.cfg
     hostnamectl set-hostname "$HATAGO_HOSTNAME"
 fi
@@ -83,6 +84,16 @@ case "$HATAGO_OS" in
         # exhaust Oracle Linux's default, and useradd then refuses to create
         # dev at all. dev runs no rootless containers, so it needs no range.
         useradd_options=(-K SUB_UID_COUNT=0 -K SUB_GID_COUNT=0)
+        ;;
+    arch)
+        if ! test -f /etc/pacman.d/gnupg/pubring.gpg; then
+            pacman-key --init
+            pacman-key --populate
+        fi
+        pacman -Syu --noconfirm --needed \
+            ca-certificates curl git openssh base-devel python procps-ng unzip xz
+        ssh_service=sshd
+        useradd_options=()
         ;;
     *)
         printf 'Unknown operating system: %s\n' "$HATAGO_OS"

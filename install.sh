@@ -143,8 +143,8 @@ EOF
 			echo
 			echo "Next: ${BINARY} init --dns ${DNS_SUFFIX} && ${BINARY} serve"
 			echo "Platform daemon startup on Linux is not set up by this installer."
-			echo "Neither is the bridged network for Virtual machines: that is"
-			echo "vmnet, which is macOS only. Lima on Linux bridges another way."
+			echo "Virtual machines on Linux use Lima with QEMU and fall back to user-mode"
+			echo "networking unless a host bridge (e.g. br0) and 'limactl sudoers' are configured."
 			;;
 	esac
 }
