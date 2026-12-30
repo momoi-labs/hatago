@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Card, ThemeSelector } from "@momoi-labs/kiso-react";
 
 import { useTheme } from "../lib/theme.js";
+import { WizardCounter, WizardProgress } from "./WizardProgress.js";
 import { Icon } from "./Icon.js";
 import { BrandSymbol, Lockup } from "./Logo.js";
 
@@ -133,28 +134,9 @@ export function WizardCard({
             </div>
             <div className="wizard-title-row">
               <h1 id="wizard-title" className="wizard-title">{title}</h1>
-              {isWizard ? (
-                <span className="wizard-counter mono num muted">Step {step} of {total}</span>
-              ) : null}
+              {isWizard ? <WizardCounter step={step} total={total} /> : null}
             </div>
-            {isWizard ? (
-              <div
-                className="wizard-progress"
-                role="progressbar"
-                aria-valuemin={1}
-                aria-valuemax={total}
-                aria-valuenow={step}
-                aria-label={`Step ${step} of ${total}`}
-                style={{ gridTemplateColumns: `repeat(${total}, minmax(0, 1fr))` }}
-              >
-                {Array.from({ length: total }, (_, index) => (
-                  <span
-                    key={index}
-                    className={`wizard-seg${index < step ? " is-filled" : ""}`}
-                  />
-                ))}
-              </div>
-            ) : null}
+            {isWizard ? <WizardProgress step={step} total={total} /> : null}
           </div>
 
           <div className="wizard-body">{children}</div>

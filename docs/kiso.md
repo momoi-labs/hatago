@@ -5,8 +5,8 @@ contracts own the shared rules.
 
 ## Contracts
 
-- Packages in `console/`: `@momoi-labs/kiso-react` 0.44.0 and
-  `@momoi-labs/kiso` 1.23.0, resolved in `console/package-lock.json`.
+- Packages in `console/`: `@momoi-labs/kiso-react` 0.45.0 and
+  `@momoi-labs/kiso` 1.24.0, resolved in `console/package-lock.json`.
 - Contracts: `console/node_modules/@momoi-labs/kiso/kiso/`. Start at `AGENTS.md`.
 
 ## Paths
@@ -27,6 +27,8 @@ rules. All entry points use it.
 
 | Component | Purpose |
 | --- | --- |
+| `WizardProgress`, `WizardCounter` | Shared segmented progress bar and step count for onboarding and dialog wizards. Supply step labels for a named sequence. |
+| `WizardDialog.Root`, `Header`, `Footer` | Kiso Dialog with a step heading, progress, Back, Cancel and one submit action. The form owns validation and step changes. |
 | `OnboardingWizard` (`WizardCard`, `CopyField`) | Shared 4-step cross-URL onboarding shell (`DNS → Certificate → Passkey → Ready`) used by `/setup` (`device-setup.tsx`) and `/console/login.html` (`login.tsx`), with segmented progress bar, fixed-height copyable command fields and zero-shift toggles |
 | `Shell` | The console's `ConsoleShell`: navigation, breadcrumb, the `⌘K` quick switcher trigger, the health status, and the account menu (with the Host version) |
 | `QuickSwitcher` | Global `⌘K` / `Ctrl+K` `CommandPalette` jumping to apps, logs, databases, machines, pages, settings and actions |
@@ -46,6 +48,7 @@ rules. All entry points use it.
 | `AppSummary`, `GroupCard`, `ProcessCard` | Application facts and running processes |
 | `LogPane`, `Logs`, `useToast` | Logs and action feedback |
 | `PrivateAccessField`, `DatabaseConnections` | Application access grants and managed database connections for Applications and Host clients |
+| `NewConnectionWizard`, `ViewConnectionDialog`, `DisconnectConnectionDialog` | The three actions in Connections. `ConnectionDraftProvider` keeps both consumer drafts. `ConnectionSecretProvider` limits revealed credentials to the open dialog. |
 | `DatabaseBackups` | A managed database server's backups: on or off, days to keep, the repository's backups, restore to a new server and verification |
 | `useConsoleWidth` in `console/src/lib/viewportWidth.ts` | The saved console width, shared by the Display setting and the Changed filter |
 | `StatusFilter` | The segmented All, Running, Failed, Stopped filter on a workload list |
@@ -199,10 +202,20 @@ Other components above live in `console/src/components/`.
 - Detail screens sync their active tab to the URL fragment (`#app-<id>?tab=logs`)
   so quick actions like Logs deep-link directly.
 - A managed database lists Application and Host client connections in one
-  table under Connections. New connection asks for the consumer first, then
-  the database. A Host client has no Variable and no Application to open. Its
-  detail shows the loopback endpoint, and the dialog says when connecting or
-  disconnecting restarts PostgreSQL. The Operator never picks the port.
+  table under Connections. A dialog tracks the connection ID so the status
+  follows the latest server response. A Host client shows its loopback
+  endpoint. An Application shows its Variable and has an Open application action.
+- New connection has two steps, Consumer and Database. Switching consumers
+  keeps both drafts. Only the selected consumer is submitted. The database
+  name follows the consumer until the Operator edits it. Host clients and
+  Native processes share an automatic loopback port. Warn before PostgreSQL
+  restarts to open or close it.
+- View connection groups facts in `.wizard-group`. The ghost button at the
+  left of the footer shows or hides the password and URL together. Copy
+  works while masked and leaves both values hidden. Copy & close copies the
+  URL. If the clipboard is blocked, keep the dialog open and show both values
+  for manual selection. Close and Escape cancel pending work. Never store
+  revealed credentials in the query cache.
 - Needs attention is a `Card` that shows only while a workload has failed.
   Each row has the failed `StatusBadge`, the name and kind, the real error,
   and one button that opens the workload.
@@ -289,6 +302,7 @@ These map the existing screens. They do not certify a full contract audit.
 | Console chrome | `application-shell`, `page-layout` |
 | Overview | `dashboard` |
 | Application and managed PostgreSQL detail | `crud`, with ADR-0024 detail layout |
+| Managed PostgreSQL connections | `guided-flow` in a Dialog for New connection, `crud` dialogs for viewing and disconnecting |
 | New application and database | `crud`, with ADR-0024 create layout |
 | Apps, Databases, Machines, DNS, routes, events and custom image lists | `crud`, with ADR-0024 list layout |
 | Custom image editor | `crud`, with ADR-0024 create/detail layouts |
