@@ -17,7 +17,7 @@ export function dnsCommand(platform: SetupPlatform, ip: string, suffix: string):
 }
 
 export function installReleaseCommand(versionTag: string): string {
-  return `curl -fsSL https://raw.githubusercontent.com/momoi-labs/self-host/main/install.sh | HATAGO_BINARY_ONLY=1 SELF_HOST_BINARY_ONLY=1 bash -s -- ${quote(versionTag)}`;
+  return `curl -fsSL https://raw.githubusercontent.com/momoi-labs/hatago/main/install.sh | HATAGO_BINARY_ONLY=1 SELF_HOST_BINARY_ONLY=1 bash -s -- ${quote(versionTag)}`;
 }
 
 export function installLocalCommand(platform: SetupPlatform, binaryUrl: string, sha256: string, arch: string): string {

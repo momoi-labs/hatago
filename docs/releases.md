@@ -21,7 +21,7 @@ Merging the implementation PR only opens the version PR.
    commit, such as a README. GoReleaser will maintain `Casks/self-host.rb` there.
 2. Create a fine-grained GitHub token restricted to that repository, with
    **Contents: Read and write**. Store it as the organization Actions secret
-   `HOMEBREW_TAP_TOKEN`, with access granted to `momoi-labs/self-host`.
+   `HOMEBREW_TAP_TOKEN`, with access granted to `momoi-labs/hatago`.
 3. In this repository's **Settings > Actions > General**, enable **Allow GitHub
    Actions to create and approve pull requests**. The version workflow uses the
    built-in `GITHUB_TOKEN` with explicit workflow permissions.

@@ -54,6 +54,8 @@ test("GoReleaser packages a snapshot from all three prebuilt targets", (t) => {
     assert.ok(statSync(join(dist, path)).size > 0, `empty ${path}`);
   }
   const cask = readFileSync(join(dist, "homebrew/Casks/self-host.rb"), "utf8");
+  assert.ok(cask.includes('homepage "https://github.com/momoi-labs/hatago"'), cask);
+  assert.ok(cask.includes("https://github.com/momoi-labs/hatago/releases/download/"), cask);
   assert.ok(cask.includes('binary "hatago", target: "self-host"'));
   assert.ok(cask.includes('binary "hatago"\n'));
   assert.ok(cask.includes('{{staged_path}}/hatago'));
@@ -142,7 +144,7 @@ test("installer selects a legacy-only tag and never retries a failed canonical d
     const result = installer(t, request, { SUMS });
     assert.equal(result.status, 22, result.stderr);
     assert.deepEqual(result.stdout.split("\n").filter(line => line.startsWith("GET ")), [
-      `GET https://github.com/momoi-labs/self-host/releases/download/v0.31.0/${name}_v0.31.0_${target}.tar.gz`,
+      `GET https://github.com/momoi-labs/hatago/releases/download/v0.31.0/${name}_v0.31.0_${target}.tar.gz`,
     ]);
   }
   const failure = installer(t, 'curl() { echo "$2"; return 7; }; install_binary v0.31.0');

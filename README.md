@@ -139,7 +139,7 @@ flowchart LR
 ### macOS
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/momoi-labs/self-host/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/momoi-labs/hatago/main/install.sh | bash
 ```
 
 The installer puts the binary in place. It sets up Colima for Docker unless a
@@ -158,7 +158,7 @@ Host gets no native supervision and no launch at boot. The cask is tracked in
 ### Linux
 
 Download the package for your distribution and architecture, plus
-`checksums.txt`, from [GitHub Releases](https://github.com/momoi-labs/self-host/releases).
+`checksums.txt`, from [GitHub Releases](https://github.com/momoi-labs/hatago/releases).
 Verify it with `sha256sum --check --ignore-missing checksums.txt`, then install:
 
 ```bash
@@ -454,7 +454,7 @@ the public CA directly from the Host. Without `HATAGO_BINARY_ONLY=1`, the
 macOS installer would set that machine up as a Host:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/momoi-labs/self-host/main/install.sh | HATAGO_BINARY_ONLY=1 bash
+curl -fsSL https://raw.githubusercontent.com/momoi-labs/hatago/main/install.sh | HATAGO_BINARY_ONLY=1 bash
 hatago trust-ca --from console.home.lan --fingerprint <sha256-from-host>
 ```
 

@@ -63,7 +63,7 @@ them not obvious. They are in the prerequisites now, and in
 ## What the installer does
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/momoi-labs/self-host/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/momoi-labs/hatago/main/install.sh | bash
 ```
 
 1. Installs the `hatago` binary (and the `self-host` compatibility command) to
@@ -243,7 +243,7 @@ Validation is a loop, and a half-installed Host is what makes the next run
 hard to read. `uninstall.sh` puts the Mac back where the installer found it:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/momoi-labs/self-host/main/uninstall.sh | bash
+curl -fsSL https://raw.githubusercontent.com/momoi-labs/hatago/main/uninstall.sh | bash
 ```
 
 It removes every LaunchDaemon the installer wrote, every Platform and

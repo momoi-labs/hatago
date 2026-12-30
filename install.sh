@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO="momoi-labs/self-host"
+REPO="momoi-labs/hatago"
 BINARY="hatago"
 # The Colima LaunchDaemon runs this instead of colima; see install_colima_watchdog.
 WATCHDOG="self-host-colima"
@@ -537,7 +537,7 @@ require_brew() {
 		return
 	fi
 	echo "Homebrew is required to install the Docker runtime. Install it first:" >&2
-	echo '  /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"' >&2
+	echo "  /bin/bash -c \"\$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\"" >&2
 	exit 1
 }
 
