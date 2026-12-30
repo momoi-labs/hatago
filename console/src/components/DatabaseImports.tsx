@@ -41,6 +41,7 @@ import {
 import type { App, DatabaseConnection, DatabaseImport, Report } from "../lib/types.js";
 import { api, asReport, failureOf } from "../lib/api.js";
 import { detectFormat, type ArchiveFormat } from "../lib/archiveFormat.js";
+import { connectionName, importConsumerName } from "../lib/databaseConnections.js";
 import { validDatabaseName } from "../lib/databaseName.js";
 import { formatBytes } from "../lib/format.js";
 import { dismissUpload, onUploadFinished, retryUpload, startUpload, useImportUploads, type ImportTarget } from "../lib/importUploads.js";
@@ -76,7 +77,7 @@ export function DatabaseImports({ databaseId, apps, connections, imports, loadin
   /** Why the list could not be read; the last list read stays shown. */
   failure: Report | null;
   busy: boolean;
-  /** Opens the Connections tab, where an Application is connected. */
+  /** Opens the Connections tab, where an Application or Host client is connected. */
   onOpenConnections: () => void;
   /** Imports from a Host path: its Task id, or why it was refused. */
   onImport: (target: ImportTarget, path: string, format: ArchiveFormat, allOrNothing: boolean) => Promise<{ taskId: string } | { failure: Report }>;
@@ -117,11 +118,11 @@ export function DatabaseImports({ databaseId, apps, connections, imports, loadin
     onImported();
   }), [databaseId, onImported]);
   const selected = imports.find((item) => item.task_id === chosen) ?? imports[0] ?? null;
-  const appName = (item: { consumer_application_id: string; consumer_name?: string | null }) =>
-    item.consumer_name ?? apps.find((app) => app.id === item.consumer_application_id)?.name ?? (item.consumer_application_id || "No application");
-  const uploadTarget = (target: ImportTarget) => "connectionId" in target
-    ? appName({ consumer_application_id: connections.find((item) => item.id === target.connectionId)?.consumer_application_id ?? "" })
-    : target.database;
+  const uploadTarget = (target: ImportTarget) => {
+    if (!("connectionId" in target)) return target.database;
+    const connection = connections.find((item) => item.id === target.connectionId);
+    return connection ? connectionName(connection, apps) : "Removed consumer";
+  };
   const source: ImportSource | null = from === "upload" ? (file ? { file } : null) : (path.trim() ? { path: path.trim() } : null);
   const command = FORMATS.find((item) => item.value === format)?.command ?? FORMATS[0].command;
 
@@ -188,9 +189,9 @@ export function DatabaseImports({ databaseId, apps, connections, imports, loadin
     {!connections.length ? <Alert variant="info">
       <Icon name="info" size="md" />
       <AlertContent>
-        <AlertTitle>No Application is connected to this database</AlertTitle>
+        <AlertTitle>Nothing is connected to this database</AlertTitle>
         <AlertDescription>
-          An import can fill a new database now, and an Application can connect to it later.
+          An import can fill a new database now, and an Application or Host client can connect to it later.
           {" "}<Button size="sm" variant="ghost" type="button" onClick={onOpenConnections}>Open Connections</Button>
         </AlertDescription>
       </AlertContent>
@@ -206,13 +207,13 @@ export function DatabaseImports({ databaseId, apps, connections, imports, loadin
             <Select value={destination} onValueChange={setDestination} disabled={busy}>
               <FormField id="import-connection" label="Consumer database" hint={databases.error ? asReport(databases.error).error : undefined}><SelectTrigger><SelectValue placeholder="Choose a database" /></SelectTrigger></FormField>
               <SelectContent>
-                {connections.map((item) => <SelectItem key={item.id} value={`connection:${item.id}`}>{`${item.database} (${appName(item)})`}</SelectItem>)}
-                {standalone.map((database) => <SelectItem key={database.name} value={`database:${database.name}`}>{`${database.name} (no application connected)`}</SelectItem>)}
+                {connections.map((item) => <SelectItem key={item.id} value={`connection:${item.id}`}>{`${item.database} (${connectionName(item, apps)})`}</SelectItem>)}
+                {standalone.map((database) => <SelectItem key={database.name} value={`database:${database.name}`}>{`${database.name} (not connected)`}</SelectItem>)}
                 <SelectItem value="new">A new database</SelectItem>
               </SelectContent>
             </Select>
             {destination === "new" ? <FormField id="import-database-name" label="Database name" className="mono" value={newName} required disabled={busy} error={nameError}
-              hint="Created on this server with its own login. Connect an Application to it later as an existing database." onChange={(event) => setNewName(event.target.value)} /> : null}
+              hint="Created on this server with its own login. Connect an Application or Host client to it later as an existing database." onChange={(event) => setNewName(event.target.value)} /> : null}
           </Step>
           <Step title="The dump" done={Boolean(source)}>
             <div className="row import-source" role="group" aria-label="Where the dump comes from">
@@ -266,7 +267,7 @@ export function DatabaseImports({ databaseId, apps, connections, imports, loadin
 
     {loading || imports.length || uploads.length ? <TableFrame frame="none"><div className="table-scroll"><Table aria-label="Database imports" aria-busy={loading} className="imports-table">
       <colgroup><col className="imports-when" /><col className="imports-app" /><col /><col className="imports-result" /><col className="imports-objects" /></colgroup>
-      <TableHeader><TableRow><TableHead>When</TableHead><TableHead>Application</TableHead><TableHead>File</TableHead><TableHead>Result</TableHead><TableHead className="col-tight">Objects</TableHead></TableRow></TableHeader>
+      <TableHeader><TableRow><TableHead>When</TableHead><TableHead>Consumer</TableHead><TableHead>File</TableHead><TableHead>Result</TableHead><TableHead className="col-tight">Objects</TableHead></TableRow></TableHeader>
       <TableBody>{uploads.map((upload) => <TableRow key={upload.key}>
         <TableCell className="muted">Now</TableCell>
         <TableCell>{uploadTarget(upload.target)}</TableCell>
@@ -282,7 +283,7 @@ export function DatabaseImports({ databaseId, apps, connections, imports, loadin
         const status = item.task?.status ?? "unknown";
         return <TableRow key={item.task_id} aria-selected={selected?.task_id === item.task_id}>
           <TableCell title={new Date(item.created_at).toLocaleString()}>{new Date(item.created_at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</TableCell>
-          <TableCell><div className="stack-xs"><span>{appName(item)}</span>{item.database ? <span className="muted mono">{item.database}</span> : null}</div></TableCell>
+          <TableCell><div className="stack-xs"><span>{importConsumerName(item, apps)}</span>{item.database ? <span className="muted mono">{item.database}</span> : null}</div></TableCell>
           <TableCell title={`${item.file_name} · ${formatBytes(item.file_bytes)}`}><button type="button" className="btn btn-link" aria-pressed={selected?.task_id === item.task_id} onClick={() => setChosen(item.task_id)}><span className="mono">{item.file_name}</span></button> <span className="muted">· {formatBytes(item.file_bytes)}</span></TableCell>
           <TableCell><StatusBadge tone={status === "failed" ? "danger" : status === "completed" || status === "running" ? "success" : "neutral"} pulse={status === "running"}>{status === "completed" ? "Imported" : status === "failed" ? "Failed" : status === "running" ? "Restoring" : status === "pending" ? "Queued" : "Unknown"}</StatusBadge></TableCell>
           <TableCell className="col-tight">{item.imported_objects ?? "—"}</TableCell>

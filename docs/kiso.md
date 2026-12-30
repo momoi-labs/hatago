@@ -45,7 +45,7 @@ rules. All entry points use it.
 | `NativeVariables` | Saved Application Variables, separate from configuration submission |
 | `AppSummary`, `GroupCard`, `ProcessCard` | Application facts and running processes |
 | `LogPane`, `Logs`, `useToast` | Logs and action feedback |
-| `PrivateAccessField`, `DatabaseConnections` | Application access grants and managed database connections |
+| `PrivateAccessField`, `DatabaseConnections` | Application access grants and managed database connections for Applications and Host clients |
 | `DatabaseBackups` | A managed database server's backups: on or off, days to keep, the repository's backups, restore to a new server and verification |
 | `useConsoleWidth` in `console/src/lib/viewportWidth.ts` | The saved console width, shared by the Display setting and the Changed filter |
 | `StatusFilter` | The segmented All, Running, Failed, Stopped filter on a workload list |
@@ -198,6 +198,11 @@ Other components above live in `console/src/components/`.
   accent.
 - Detail screens sync their active tab to the URL fragment (`#app-<id>?tab=logs`)
   so quick actions like Logs deep-link directly.
+- A managed database lists Application and Host client connections in one
+  table under Connections. New connection asks for the consumer first, then
+  the database. A Host client has no Variable and no Application to open. Its
+  detail shows the loopback endpoint, and the dialog says when connecting or
+  disconnecting restarts PostgreSQL. The Operator never picks the port.
 - Needs attention is a `Card` that shows only while a workload has failed.
   Each row has the failed `StatusBadge`, the name and kind, the real error,
   and one button that opens the workload.

@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Alert, AlertContent, AlertDescription, AlertTitle, AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, Card, Checkbox, FormField, Label, Lifecycle, PageHeader, PageHeaderTitle, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger } from "@momoi-labs/kiso-react";
 
 import { api, asReport, failureOf } from "../lib/api.js";
+import { connectionOperationLabel } from "../lib/databaseConnections.js";
 import { databaseImportsQuery, databaseQuery } from "../lib/queries.js";
 import { importRoute } from "../lib/importUploads.js";
 import { statusLabel } from "../lib/status.js";
@@ -77,7 +78,7 @@ export function ManagedPostgres({ app, apps, metrics, initialTab, onTabChange, r
       const accepted = await response.json() as { task_id: string; connection_id?: string };
       const connectionId = accepted.connection_id ?? (method === "DELETE" ? path.split("/connections/")[1] : undefined);
       setConnectionOperation(connectionId ? { id: connectionId, previousTask: database?.connections.find((connection) => connection.id === connectionId)?.task_id ?? null } : null);
-      setOperationLabel(path.endsWith("/import") ? "Importing" : path.includes("/connections") ? method === "DELETE" ? "Disconnecting" : "Connecting" : path.endsWith("/stop") ? "Stopping" : path.endsWith("/start") ? "Starting" : path.endsWith("/restart") ? "Restarting" : path.endsWith("/redeploy") ? "Recreating" : "Removing");
+      setOperationLabel(path.endsWith("/import") ? "Importing" : connectionOperationLabel(path, method) ?? (path.endsWith("/stop") ? "Stopping" : path.endsWith("/start") ? "Starting" : path.endsWith("/restart") ? "Restarting" : path.endsWith("/redeploy") ? "Recreating" : "Removing"));
       // An import's steps show on the Imports tab, next to the list it joins.
       setTaskId(accepted.task_id); setTab("last-operation"); reloadEvents();
       if (method === "DELETE" && path === `/databases/${app.id}`) { setRemovalTask(accepted.task_id); return accepted.task_id; }
@@ -113,7 +114,7 @@ export function ManagedPostgres({ app, apps, metrics, initialTab, onTabChange, r
       <TabsList aria-label="Database details"><TabsTrigger value="summary">Summary</TabsTrigger><TabsTrigger value="connections">Connections</TabsTrigger><TabsTrigger value="imports">Imports</TabsTrigger><TabsTrigger value="backups">Backups</TabsTrigger><TabsTrigger value="last-operation">Last operation</TabsTrigger><TabsTrigger value="logs">Logs</TabsTrigger></TabsList>
       <TabsContent value="summary"><DatabaseSummary app={app} apps={apps} database={database} onOpenApp={onOpenApp} onOpenConnections={() => setTab("connections")} /></TabsContent>
       <TabsContent value="connections">
-        <DatabaseConnections app={app} apps={apps} connections={active} loading={database === null} busy={busy || taskBusy} failure={failure} onOperation={async (path, method, body) => Boolean(await operation(path, method, body))} />
+        <DatabaseConnections app={app} apps={apps} connections={active} loopbackPort={database?.loopback_port ?? null} loading={database === null} busy={busy || taskBusy} failure={failure} onOperation={async (path, method, body) => Boolean(await operation(path, method, body))} />
       </TabsContent>
       <TabsContent value="imports">
         {/* An import only waits its turn behind other database work, so a running Task does not hold the form back. */}

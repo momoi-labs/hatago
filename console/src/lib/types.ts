@@ -152,9 +152,10 @@ export type App = {
 
 export type HttpReadiness = "responding" | "error" | "unreachable" | "unknown";
 
-/** An Application connected to a managed database, with its own role and database. */
+/** An Application or Host client connected to a managed database, with its own role and database. */
 export type DatabaseConnection = {
-  id: string; consumer_application_id: string; variable: string; database: string;
+  id: string; kind: "application" | "host_client"; host_client?: string;
+  consumer_application_id: string; variable: string; database: string;
   role: string; status: string; task_id: string | null; imported_objects: number | null;
 };
 
@@ -221,6 +222,7 @@ export type ConsumerDatabase = {
   standalone: boolean;
   /** The Applications connected to it now. */
   consumers: string[];
+  host_clients: string[];
 };
 
 /** A managed database as `GET /databases/{id}` reads it. Its connections are
@@ -235,6 +237,7 @@ export type DatabaseDetail = {
   /** A newer build of the server's image exists; Recreate moves the server to it. */
   image_outdated?: boolean;
   backup_egress?: boolean;
+  loopback_port: number | null;
 };
 
 /** A workload `/health` names because it should be up and is not. */
