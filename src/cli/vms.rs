@@ -28,7 +28,7 @@ pub enum VmsCommand {
         #[arg(long, default_value_t = 40)]
         disk: u16,
         /// The operating system the machine boots
-        #[arg(long, default_value = "ubuntu-24.04", value_parser = ["ubuntu-24.04", "oracle-linux-10"])]
+        #[arg(long, default_value = "ubuntu-26.04", value_parser = ["ubuntu-26.04", "ubuntu-24.04", "oracle-linux-10", "arch-linux"])]
         os: String,
         /// A file with the SSH public key that may log in as `dev`
         #[arg(long, value_name = "FILE")]

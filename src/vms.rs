@@ -1,18 +1,23 @@
-//! Virtual machines on Apple's Virtualization framework, through Lima.
+//! Virtual machines managed through Lima.
 //!
-//! One Lima instance per machine ([ADR-0023]). The Host writes the instance
-//! template, Lima boots Canonical's cloud image on the hypervisor, and
-//! cloud-init runs the provisioning script during that boot. Only instances
-//! carrying this Platform's name prefix are managed.
+//! One Lima instance per machine ([ADR-0023]). On macOS Lima runs on Apple's
+//! Virtualization framework (`vz`) bridged through `socket_vmnet`; on Linux it
+//! runs on QEMU (`qemu`, using KVM when available) with either Lima's bridged
+//! network (`lima-privileged-net`) or user-mode networking. The Host writes the
+//! instance template, Lima boots the cloud image, and cloud-init runs the
+//! provisioning script during that boot. Only instances carrying this
+//! Platform's name prefix are managed.
 //!
 //! [ADR-0023]: ../docs/adr/0023-virtual-machines-run-on-apple-virtualization.md
 
 use std::{
     collections::HashMap,
+    io::Read,
     net::{Ipv4Addr, SocketAddr},
+    path::{Path, PathBuf},
     process::Stdio,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use async_trait::async_trait;
@@ -26,8 +31,8 @@ use tokio::{
 };
 
 use crate::environments::{
-    BaseOs, LogSource, MachineUsage, RunnerObservation, RuntimeProgress, VmConfig, VmRuntime,
-    VmState,
+    BaseOs, LogSource, MachineUsage, OperationProgress, RunnerObservation, RuntimeProgress,
+    VmConfig, VmRuntime, VmState,
 };
 
 const PROVISION: &str = include_str!("vms/bootstrap.sh");
@@ -35,6 +40,337 @@ const PROVISION: &str = include_str!("vms/bootstrap.sh");
 /// Lima belongs to the Operator and is never touched.
 const PREFIX: &str = "sf-dev-";
 const CONFIG_DIR: &str = "/etc/self-host-environment";
+const MACOS_VMNET_SOCKET: &str = "/var/run/self-host-vmnet.sock";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VmType {
+    Vz,
+    Qemu,
+}
+
+impl VmType {
+    fn for_host() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::Vz
+        } else {
+            Self::Qemu
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Vz => "vz",
+            Self::Qemu => "qemu",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum NetworkAttachment {
+    SocketVmnet(&'static str),
+    LimaNetwork(String),
+    UserMode,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum LinuxNetworkSetting {
+    Auto,
+    UserMode,
+    Named(String),
+}
+
+fn parse_linux_network_setting(raw: Option<&str>) -> Result<LinuxNetworkSetting, String> {
+    let Some(value) = raw.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(LinuxNetworkSetting::Auto);
+    };
+    if value.eq_ignore_ascii_case("auto") {
+        return Ok(LinuxNetworkSetting::Auto);
+    }
+    if value.eq_ignore_ascii_case("none") || value.eq_ignore_ascii_case("user") {
+        return Ok(LinuxNetworkSetting::UserMode);
+    }
+    let valid = value.len() <= 64
+        && !value.starts_with('-')
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+    if !valid {
+        return Err(format!(
+            "Invalid HATAGO_LIMA_NETWORK value '{value}'. Use 'auto', 'none', or a Lima network name."
+        ));
+    }
+    Ok(LinuxNetworkSetting::Named(value.to_owned()))
+}
+
+fn lima_networks_config_path() -> Option<PathBuf> {
+    crate::paths::lima_home()
+        .or_else(|| {
+            std::env::var_os("LIMA_HOME")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+        })
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .filter(|value| !value.is_empty())
+                .map(|home| PathBuf::from(home).join(".lima"))
+        })
+        .map(|home| home.join("_config").join("networks.yaml"))
+}
+
+fn bridged_interface_from_config(yaml: Option<&str>, network_name: &str) -> Option<String> {
+    let Some(text) = yaml else {
+        return (network_name == "bridged").then(|| "br0".to_owned());
+    };
+    let parsed: Value = serde_yaml::from_str(text).ok()?;
+    let entry = parsed.get("networks")?.get(network_name)?;
+    if entry.get("mode")?.as_str()? != "bridged" {
+        return None;
+    }
+    let iface = entry.get("interface")?.as_str()?.trim();
+    (!iface.is_empty()).then(|| iface.to_owned())
+}
+
+fn is_linux_bridge(interface: &str) -> bool {
+    if interface.is_empty()
+        || interface == "."
+        || interface == ".."
+        || interface.contains('/')
+        || interface.contains('\0')
+    {
+        return false;
+    }
+    Path::new("/sys/class/net")
+        .join(interface)
+        .join("bridge")
+        .is_dir()
+}
+
+fn parse_bridged_start_command(sudoers_output: &str, network: &str) -> Option<Vec<String>> {
+    let header = format!("# Manage \"{network}\" network daemons");
+    let mut in_section = false;
+    for raw_line in sudoers_output.lines() {
+        let line = raw_line.trim();
+        if line == header {
+            in_section = true;
+            continue;
+        }
+        if in_section && line.starts_with("# Manage ") {
+            break;
+        }
+        if !in_section {
+            continue;
+        }
+        if !line.contains("lima-privileged-net")
+            || !line.contains(" start ")
+            || !line.contains("--mode=bridged")
+        {
+            continue;
+        }
+        let cleaned = line.trim_end_matches(['\\', ',', ' ', '\t']);
+        let mut tokens: Vec<String> = cleaned
+            .split_ascii_whitespace()
+            .map(str::to_owned)
+            .collect();
+        if tokens.first().is_some_and(|token| {
+            token.starts_with("sha224:")
+                || token.starts_with("sha256:")
+                || token.starts_with("sha384:")
+                || token.starts_with("sha512:")
+        }) {
+            tokens.remove(0);
+        }
+        if tokens.first().is_some_and(|path| path.starts_with('/')) {
+            return Some(tokens);
+        }
+    }
+    None
+}
+
+fn bridge_arg_from_command(command: &[String]) -> Option<&str> {
+    command
+        .iter()
+        .find_map(|arg| arg.strip_prefix("--bridge="))
+        .filter(|bridge| !bridge.is_empty())
+}
+
+async fn sudo_allows_command_without_password(command: &[String]) -> bool {
+    let output = tokio::time::timeout(
+        Duration::from_secs(5),
+        Command::new("sudo")
+            .args(["-k", "-n", "-l", "-l", "-u", "root", "-g", "root", "--"])
+            .args(command)
+            .stdin(Stdio::null())
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await;
+    let Ok(Ok(output)) = output else {
+        return false;
+    };
+    if !output.status.success() {
+        return false;
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    if stdout.contains("!authenticate") || stdout.contains("NOPASSWD") {
+        return true;
+    }
+    let blanket = tokio::time::timeout(
+        Duration::from_secs(5),
+        Command::new("sudo")
+            .args(["-k", "-n", "-u", "root", "-g", "root", "true"])
+            .stdin(Stdio::null())
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await;
+    matches!(blanket, Ok(Ok(result)) if result.status.success())
+}
+
+fn strip_ansi(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' {
+            match chars.peek().copied() {
+                Some('[') => {
+                    chars.next();
+                    for next in chars.by_ref() {
+                        if ('@'..='~').contains(&next) {
+                            break;
+                        }
+                    }
+                }
+                Some(']') => {
+                    chars.next();
+                    while let Some(next) = chars.next() {
+                        if next == '\x07' {
+                            break;
+                        }
+                        if next == '\x1b' && chars.peek() == Some(&'\\') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                Some(_) => {
+                    chars.next();
+                }
+                None => {}
+            }
+            continue;
+        }
+        if !ch.is_control() || ch == '\t' {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn update_create_phase(line: &str, phase: &mut String) -> bool {
+    let lower = line.to_ascii_lowercase();
+    if lower.contains("attempting to download") || lower.contains("re-downloading") {
+        *phase = "Downloading image".into();
+        return false;
+    }
+    if lower.contains("decompressing") {
+        *phase = "Decompressing image".into();
+        return false;
+    }
+    if lower.contains("converting") {
+        *phase = "Converting disk image".into();
+        return false;
+    }
+    lower.contains("downloaded the image")
+        || lower.contains("using the existing")
+        || lower.contains("run `limactl start")
+}
+
+fn parse_lima_progress(line: &str, label: &str) -> Option<OperationProgress> {
+    let trimmed = line.trim();
+    let (counters, rest) = trimmed.split_once('[')?;
+    let (_, tail) = rest.split_once(']')?;
+    let counters = counters.trim();
+    if !counters.contains(" / ") {
+        return None;
+    }
+    let (done, total) = counters.split_once(" / ")?;
+    let done = done.trim();
+    let total = total.trim();
+    if done.is_empty() || total.is_empty() {
+        return None;
+    }
+    let mut parts = tail.split_whitespace();
+    let first = parts.next();
+    let (percent, speed) = match first.and_then(|token| token.strip_suffix('%')) {
+        Some(pct_text) => {
+            let pct = pct_text.parse::<f32>().ok()?;
+            let clamped = pct.clamp(0.0, 100.0).round() as u8;
+            let rest: Vec<&str> = parts.collect();
+            (Some(clamped), rest.join(" "))
+        }
+        None => {
+            let mut rest = Vec::new();
+            if let Some(first) = first {
+                rest.push(first);
+            }
+            rest.extend(parts);
+            (None, rest.join(" "))
+        }
+    };
+    let transfer = if total == "?" {
+        done.to_owned()
+    } else {
+        format!("{done} / {total}")
+    };
+    let mut segments = Vec::new();
+    if let Some(pct) = percent {
+        segments.push(format!("{pct}%"));
+    }
+    segments.push(transfer);
+    if !speed.is_empty() && !speed.starts_with('?') {
+        segments.push(speed);
+    }
+    Some(OperationProgress {
+        label: label.to_owned(),
+        percent,
+        detail: Some(segments.join(" · ")),
+    })
+}
+
+fn extract_lima_error(line: &str) -> String {
+    let trimmed = line.trim();
+    if let Some((_, msg)) = trimmed.rsplit_once("msg=") {
+        let detail = msg.trim().trim_matches('"');
+        if !detail.is_empty() {
+            return detail.to_owned();
+        }
+    }
+    if let Some(rest) = trimmed
+        .strip_prefix("FATA[")
+        .or_else(|| trimmed.strip_prefix("ERRO["))
+        && let Some((_, msg)) = rest.split_once(']')
+    {
+        let detail = msg.trim();
+        if !detail.is_empty() {
+            return detail.to_owned();
+        }
+    }
+    if trimmed.is_empty() {
+        "The machine operation failed.".into()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn has_lan_interface(instance: &Value) -> bool {
+    instance["config"]["networks"]
+        .as_array()
+        .is_some_and(|networks| {
+            networks
+                .iter()
+                .any(|network| network["interface"] == "lima0")
+        })
+}
 
 /// A locally administered unicast MAC, pinned to the machine's durable ID.
 fn mac_address(id: &str) -> String {
@@ -60,6 +396,19 @@ const UBUNTU_IMAGES: &[(&str, &str, &str)] = &[
     ),
 ];
 
+const UBUNTU_2604_IMAGES: &[(&str, &str, &str)] = &[
+    (
+        "aarch64",
+        "https://cloud-images.ubuntu.com/releases/resolute/release-20261212/ubuntu-26.04-server-cloudimg-arm64.img",
+        "sha256:7fd0f52ad740e2ab1b174b3019eded655ed9334a5815098eb0e8c0056b9ee950",
+    ),
+    (
+        "x86_64",
+        "https://cloud-images.ubuntu.com/releases/resolute/release-20261212/ubuntu-26.04-server-cloudimg-amd64.img",
+        "sha256:3deac6366b7ab3a2f0c60e96292362ec707ea245c8a5d3cbdff02f5afaa6f1c0",
+    ),
+];
+
 /// Oracle's KVM templates for Oracle Linux 10 Update 1, the same pair Lima's
 /// own `oraclelinux-10` template pins. They carry cloud-init and boot on vz.
 const ORACLE_LINUX_IMAGES: &[(&str, &str, &str)] = &[
@@ -75,18 +424,34 @@ const ORACLE_LINUX_IMAGES: &[(&str, &str, &str)] = &[
     ),
 ];
 
+const ARCH_LINUX_IMAGES: &[(&str, &str, &str)] = &[
+    (
+        "aarch64",
+        "https://github.com/SuperGregM/archlinux-arm-lima/releases/download/20261208-0/Arch-Linux-aarch64-cloudimg-20261208.0.qcow2.xz",
+        "sha256:9a49a0e6f4223d6302286a0fe0d876e31e637726cbc3dc2d790bf2d7bf83c080",
+    ),
+    (
+        "x86_64",
+        "https://geo.mirror.pkgbuild.com/images/v20261215.640028/Arch-Linux-x86_64-cloudimg-20261215.640028.qcow2",
+        "sha256:3de1de012f79d1a1f7b06be245563f37074f02502361016419e3dcb35e64cb29",
+    ),
+];
+
 fn images(os: BaseOs) -> &'static [(&'static str, &'static str, &'static str)] {
     match os {
         BaseOs::Ubuntu2404 => UBUNTU_IMAGES,
+        BaseOs::Ubuntu2604 => UBUNTU_2604_IMAGES,
         BaseOs::OracleLinux10 => ORACLE_LINUX_IMAGES,
+        BaseOs::ArchLinux => ARCH_LINUX_IMAGES,
     }
 }
 
 /// The name the provisioning script switches on.
 fn os_family(os: BaseOs) -> &'static str {
     match os {
-        BaseOs::Ubuntu2404 => "ubuntu",
+        BaseOs::Ubuntu2404 | BaseOs::Ubuntu2604 => "ubuntu",
         BaseOs::OracleLinux10 => "oracle-linux",
+        BaseOs::ArchLinux => "arch",
     }
 }
 
@@ -367,9 +732,89 @@ impl LimaRuntime {
         )
     }
 
+    async fn resolve_network(&self) -> Result<NetworkAttachment, String> {
+        if cfg!(target_os = "macos") {
+            return Ok(NetworkAttachment::SocketVmnet(MACOS_VMNET_SOCKET));
+        }
+        let raw = crate::compat::LIMA_NETWORK
+            .value_str()
+            .map_err(|error| error.to_string())?;
+        match parse_linux_network_setting(raw.as_deref())? {
+            LinuxNetworkSetting::UserMode => Ok(NetworkAttachment::UserMode),
+            LinuxNetworkSetting::Named(name) => {
+                let yaml =
+                    lima_networks_config_path().and_then(|path| std::fs::read_to_string(path).ok());
+                if let Some(bridge) = bridged_interface_from_config(yaml.as_deref(), &name)
+                    && !is_linux_bridge(&bridge)
+                {
+                    return Err(format!(
+                        "Lima bridged network '{name}' requires host bridge '{bridge}', which does not exist. Create the bridge on this Host, configure it in networks.yaml, or set HATAGO_LIMA_NETWORK=none to use user-mode networking."
+                    ));
+                }
+                Ok(NetworkAttachment::LimaNetwork(name))
+            }
+            LinuxNetworkSetting::Auto => Ok(self.detect_linux_bridged_network().await),
+        }
+    }
+
+    async fn detect_linux_bridged_network(&self) -> NetworkAttachment {
+        let yaml = lima_networks_config_path().and_then(|path| std::fs::read_to_string(path).ok());
+        let Some(bridge) = bridged_interface_from_config(yaml.as_deref(), "bridged") else {
+            return NetworkAttachment::UserMode;
+        };
+        if !is_linux_bridge(&bridge) {
+            tracing::info!(
+                bridge = %bridge,
+                "Linux bridge not found; using Lima user-mode networking"
+            );
+            return NetworkAttachment::UserMode;
+        }
+        let sudoers = match self.command(&["sudoers"], Duration::from_secs(5)).await {
+            Ok(text) => text,
+            Err(error) => {
+                tracing::info!(
+                    %error,
+                    "Lima sudoers check unavailable; using Lima user-mode networking"
+                );
+                return NetworkAttachment::UserMode;
+            }
+        };
+        let Some(command) = parse_bridged_start_command(&sudoers, "bridged") else {
+            tracing::info!(
+                "Lima bridged network helper not configured; using Lima user-mode networking"
+            );
+            return NetworkAttachment::UserMode;
+        };
+        if let Some(cmd_bridge) = bridge_arg_from_command(&command)
+            && !is_linux_bridge(cmd_bridge)
+        {
+            tracing::info!(
+                bridge = %cmd_bridge,
+                "Linux bridge from Lima config not found; using Lima user-mode networking"
+            );
+            return NetworkAttachment::UserMode;
+        }
+        if !sudo_allows_command_without_password(&command).await {
+            tracing::info!(
+                bridge = %bridge,
+                "Lima sudoers rule is not active; using Lima user-mode networking"
+            );
+            return NetworkAttachment::UserMode;
+        }
+        tracing::info!(bridge = %bridge, "Using Lima bridged network on Linux");
+        NetworkAttachment::LimaNetwork("bridged".into())
+    }
+
     /// The Lima instance template. Nothing from the Host is mounted into the
     /// machine, and containerd stays out: this is a workspace, not a runtime.
-    fn template(&self, id: &str, config: &VmConfig, host_port: u16) -> String {
+    fn template_for(
+        &self,
+        id: &str,
+        config: &VmConfig,
+        host_port: u16,
+        vm_type: VmType,
+        network: &NetworkAttachment,
+    ) -> String {
         let images: String = images(config.os)
             .iter()
             .map(|(arch, location, digest)| {
@@ -383,6 +828,16 @@ impl LimaRuntime {
             .lines()
             .map(|line| format!("      {line}\n"))
             .collect();
+        let mac = mac_address(id);
+        let networks = match network {
+            NetworkAttachment::SocketVmnet(socket) => format!(
+                "networks:\n  - socket: {socket}\n    interface: lima0\n    macAddress: \"{mac}\"\n"
+            ),
+            NetworkAttachment::LimaNetwork(name) => format!(
+                "networks:\n  - lima: \"{name}\"\n    interface: lima0\n    macAddress: \"{mac}\"\n"
+            ),
+            NetworkAttachment::UserMode => String::new(),
+        };
         // A machine with no service has no port to publish, and Lima refuses
         // a forward to port zero.
         let forwards = if config.web_port > 0 {
@@ -393,23 +848,183 @@ impl LimaRuntime {
         } else {
             String::new()
         };
+        // Avoid 120s systemd-networkd-wait-online stall on Ubuntu 26.04 first boot (LP: #2136392).
+        let params = if config.os == BaseOs::Ubuntu2604 {
+            "param:\n  internal_netplanOptional: \"true\"\n"
+        } else {
+            ""
+        };
         format!(
-            "vmType: vz\n\
+            "vmType: {vm_type}\n\
              images:\n{images}\
              cpus: {cpus}\n\
              memory: \"{memory}GiB\"\n\
              disk: \"{disk}GiB\"\n\
              mounts: []\n\
-             networks:\n  - socket: /var/run/self-host-vmnet.sock\n    interface: lima0\n    macAddress: \"{mac}\"\n\
+             {networks}\
              containerd:\n  system: false\n  user: false\n\
              ssh:\n  loadDotSSHPubKeys: false\n\
+             {params}\
              {forwards}\
              provision:\n  - mode: system\n    script: |\n{script}",
+            vm_type = vm_type.as_str(),
             cpus = config.cpus,
             memory = config.memory_gib,
             disk = config.disk_gib,
-            mac = mac_address(id),
         )
+    }
+
+    /// Runs a Lima command attached to a PTY so Lima's own `pb/v3` progress
+    /// bar activates (`isatty(stderr)`), streaming normal log lines and
+    /// throttled progress updates to the console.
+    async fn stream_pty(
+        &self,
+        args: &[&str],
+        progress: &mpsc::UnboundedSender<RuntimeProgress>,
+        timeout: Duration,
+    ) -> Result<(), String> {
+        let executable = self.executable.clone();
+        let owned_args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+        let sender = progress.clone();
+        let home = crate::paths::lima_home();
+        let pty_system = portable_pty::native_pty_system();
+        let pair = pty_system
+            .openpty(portable_pty::PtySize {
+                rows: 24,
+                cols: 120,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .map_err(|error| format!("Cannot allocate PTY for Lima: {error}"))?;
+        let mut command = portable_pty::CommandBuilder::new(&executable);
+        command.args(&owned_args);
+        command.env("TERM", "xterm-256color");
+        if let Some(home) = home {
+            command.env("LIMA_HOME", home);
+        }
+        let child = pair
+            .slave
+            .spawn_command(command)
+            .map_err(|error| format!("Cannot run Lima: {error}"))?;
+        drop(pair.slave);
+        let killer = child.clone_killer();
+        let reader = pair
+            .master
+            .try_clone_reader()
+            .map_err(|error| format!("Cannot read Lima output: {error}"))?;
+        let master = pair.master;
+
+        let handle = tokio::task::spawn_blocking(move || -> Result<(), String> {
+            let mut reader = reader;
+            let mut child = child;
+            let mut buffer = [0u8; 4096];
+            let mut pending = Vec::<u8>::new();
+            let mut phase = String::from("Downloading image");
+            let mut last_line = String::new();
+            let mut last_progress_emit: Option<Instant> = None;
+            let mut last_log_emit: Option<Instant> = None;
+            let mut last_sent_progress: Option<OperationProgress> = None;
+
+            let mut process_segment = |raw: &str| {
+                let clean = strip_ansi(raw);
+                let trimmed = clean.trim();
+                if trimmed.is_empty() {
+                    return;
+                }
+                if let Some(parsed) = parse_lima_progress(trimmed, &phase) {
+                    let now = Instant::now();
+                    let finished = parsed.percent == Some(100);
+                    let emit_progress = finished
+                        || last_progress_emit
+                            .is_none_or(|prev| now.duration_since(prev) >= Duration::from_secs(1))
+                        || last_sent_progress
+                            .as_ref()
+                            .is_none_or(|prev| prev.label != parsed.label);
+                    if emit_progress && last_sent_progress.as_ref() != Some(&parsed) {
+                        let emit_log = finished
+                            || last_log_emit.is_none_or(|prev| {
+                                now.duration_since(prev) >= Duration::from_secs(5)
+                            })
+                            || last_sent_progress
+                                .as_ref()
+                                .is_none_or(|prev| prev.label != parsed.label);
+                        let output = if emit_log {
+                            last_log_emit = Some(now);
+                            match &parsed.detail {
+                                Some(detail) => format!("{}: {detail}\n", parsed.label),
+                                None => format!("{}\n", parsed.label),
+                            }
+                        } else {
+                            String::new()
+                        };
+                        let _ = sender.send(RuntimeProgress {
+                            output,
+                            progress: Some(Some(parsed.clone())),
+                            ..Default::default()
+                        });
+                        last_progress_emit = Some(now);
+                        last_sent_progress = Some(parsed);
+                    }
+                    return;
+                }
+                last_line = trimmed.to_owned();
+                let clear = update_create_phase(trimmed, &mut phase);
+                if clear {
+                    last_sent_progress = None;
+                    last_progress_emit = None;
+                    last_log_emit = None;
+                }
+                let _ = sender.send(RuntimeProgress {
+                    output: format!("{trimmed}\n"),
+                    progress: clear.then_some(None),
+                    ..Default::default()
+                });
+            };
+
+            loop {
+                match reader.read(&mut buffer) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        for &byte in &buffer[..n] {
+                            if byte == b'\r' || byte == b'\n' {
+                                if !pending.is_empty() {
+                                    let text = String::from_utf8_lossy(&pending).into_owned();
+                                    pending.clear();
+                                    process_segment(&text);
+                                }
+                            } else {
+                                pending.push(byte);
+                            }
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+            if !pending.is_empty() {
+                let text = String::from_utf8_lossy(&pending).into_owned();
+                process_segment(&text);
+            }
+            drop(master);
+            let status = child.wait().map_err(|error| error.to_string())?;
+            let _ = sender.send(RuntimeProgress {
+                progress: Some(None),
+                ..Default::default()
+            });
+            if !status.success() {
+                return Err(extract_lima_error(&last_line));
+            }
+            Ok(())
+        });
+
+        match tokio::time::timeout(timeout, handle).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(error)) => Err(format!("Lima operation failed: {error}")),
+            Err(_) => {
+                let mut killer = killer;
+                let _ = killer.kill();
+                Err("The machine operation timed out.".into())
+            }
+        }
     }
 
     /// Runs a Lima command, sending every line it prints to the Operator as
@@ -624,9 +1239,15 @@ impl LimaRuntime {
             .and_then(|forwards| forwards.first())
             .and_then(|forward| forward["hostPort"].as_u64())
             .map(|port| port as u16);
+        let arch = instance["arch"].as_str().unwrap_or(std::env::consts::ARCH);
         let image = instance["config"]["images"]
             .as_array()
-            .and_then(|images| images.first())
+            .and_then(|images| {
+                images
+                    .iter()
+                    .find(|image| image["arch"].as_str() == Some(arch))
+                    .or_else(|| images.first())
+            })
             .and_then(|image| image["digest"].as_str())
             .map(str::to_owned);
         RunnerObservation {
@@ -734,6 +1355,7 @@ fn relay(line: &str, progress: &mpsc::UnboundedSender<RuntimeProgress>) -> Optio
             .map(|payload| format!("{payload}\n"))
             .unwrap_or_default(),
         output: format!("{line}\n"),
+        ..Default::default()
     });
     marker.map(|(failed, step)| {
         if failed {
@@ -793,10 +1415,15 @@ impl VmRuntime for LimaRuntime {
         };
         let mut observation = self.describe(id, &instance);
         if observation.state == VmState::Running {
-            let (service_ready, lan_address) = tokio::join!(
-                answering(observation.web_url.as_ref()),
-                self.lan_address(id),
-            );
+            let lan_future = async {
+                if has_lan_interface(&instance) {
+                    self.lan_address(id).await
+                } else {
+                    None
+                }
+            };
+            let (service_ready, lan_address) =
+                tokio::join!(answering(observation.web_url.as_ref()), lan_future);
             observation.service_ready = service_ready;
             observation.lan_address = lan_address;
             if observation.installed_versions.is_none() {
@@ -837,6 +1464,7 @@ impl VmRuntime for LimaRuntime {
                 step: Some(step.into()),
                 log: format!("{step}\n"),
                 output: format!("{step}\n"),
+                ..Default::default()
             });
         };
         let mut instance = self.instance(id).await?;
@@ -856,15 +1484,18 @@ impl VmRuntime for LimaRuntime {
 
         if action == "create" && instance.is_none() {
             stage("creating");
-            let template = self.template(id, config, free_port()?);
+            let network = self.resolve_network().await?;
+            let template =
+                self.template_for(id, config, free_port()?, VmType::for_host(), &network);
             let path = std::env::temp_dir().join(format!("{name}.yaml"));
             tokio::fs::write(&path, template)
                 .await
                 .map_err(|error| format!("Could not write the machine's template: {error}"))?;
             let written = path.to_string_lossy().into_owned();
             let created = self
-                .command(
+                .stream_pty(
                     &["create", "--name", &name, "--tty=false", &written],
+                    &progress,
                     Duration::from_secs(900),
                 )
                 .await;
@@ -963,7 +1594,9 @@ impl VmRuntime for LimaRuntime {
         let mut observation = self.describe(id, &instance);
         if observation.state == VmState::Running {
             observation.service_ready = answering(observation.web_url.as_ref()).await;
-            observation.lan_address = self.lan_address(id).await;
+            if has_lan_interface(&instance) {
+                observation.lan_address = self.lan_address(id).await;
+            }
             observation.installed_versions = self.read_versions(id).await;
         }
         observation.step = Some("ready".into());
@@ -1118,397 +1751,4 @@ impl LimaRuntime {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::custom_images::{Dependency, Recipe};
-
-    fn config() -> VmConfig {
-        VmConfig {
-            name: "workbench".into(),
-            cpus: 4,
-            memory_gib: 8,
-            disk_gib: 40,
-            os: Default::default(),
-            ssh_public_key: "ssh-ed25519 AAAA test".into(),
-            recipe: Recipe {
-                name: "T3 Code".into(),
-                template_id: Some("t3-code".into()),
-                dependencies: vec![Dependency {
-                    tool: "node".into(),
-                    version: "24".into(),
-                    allow_builds: vec![],
-                    options: Default::default(),
-                }],
-                setup: vec![],
-                build_checks: vec![],
-                dockerfile: None,
-            },
-            command: "t3 serve".into(),
-            web_port: 3000,
-        }
-    }
-
-    /// The runner only ever names instances under its own prefix, so an
-    /// identifier that tries to walk out names nothing at all.
-    #[test]
-    fn an_identifier_cannot_escape_the_owned_prefix() {
-        assert_eq!(instance_name("env-abc123").unwrap(), "sf-dev-env-abc123");
-        assert!(instance_name("../../etc").is_err());
-        assert!(instance_name("Env-Upper").is_err());
-        assert!(instance_name("").is_err());
-        assert!(instance_name(&"a".repeat(49)).is_err());
-    }
-
-    /// The recipe reaches the machine inside a quoted shell assignment, so a
-    /// quote in an Operator's own text cannot start running commands.
-    #[test]
-    fn recipe_text_cannot_break_out_of_its_quotes() {
-        let mut hostile = config();
-        hostile.command = "t3 serve'; rm -rf /; echo '".into();
-        let payload = LimaRuntime::default().payload(&hostile);
-
-        assert!(!payload.contains("rm -rf /"));
-        assert!(payload.contains("export HATAGO_COMMAND_B64='"));
-    }
-
-    /// The guest answers to the machine's own name rather than Lima's
-    /// `lima-<instance>`, and a name no hostname can be made from sets none.
-    #[test]
-    fn the_machine_is_named_after_its_name() {
-        let mut named = config();
-        named.name = "Net-Test".into();
-        let payload = LimaRuntime::default().payload(&named);
-        assert!(payload.contains("export HATAGO_HOSTNAME='net-test'"));
-
-        assert_eq!(guest_hostname("net-test.home.lan"), "net-test");
-        assert_eq!(guest_hostname("my machine"), "");
-        assert_eq!(guest_hostname("-edge"), "");
-    }
-
-    /// The template is the whole contract with Lima: the Operator's sizes, a
-    /// forwarded port for the web service, and nothing of the Host mounted in.
-    #[test]
-    fn the_template_carries_the_sizes_and_forwards_the_web_port() {
-        let template = LimaRuntime::default().template("env-workbench", &config(), 45123);
-
-        assert!(template.contains("vmType: vz"));
-        assert!(template.contains("cpus: 4"));
-        assert!(template.contains("memory: \"8GiB\""));
-        assert!(template.contains("disk: \"40GiB\""));
-        assert!(template.contains("mounts: []"));
-        assert!(template.contains("- guestPort: 3000"));
-        assert!(template.contains("hostPort: 45123"));
-        let yaml: Value = serde_yaml::from_str(&template).unwrap();
-        assert_eq!(
-            yaml["networks"][0]["socket"],
-            "/var/run/self-host-vmnet.sock"
-        );
-        assert_eq!(yaml["networks"][0]["interface"], "lima0");
-        let mac = yaml["networks"][0]["macAddress"].as_str().unwrap();
-        assert_eq!(mac.len(), 17);
-        assert_eq!(u8::from_str_radix(&mac[..2], 16).unwrap() & 3, 2);
-        assert_eq!(yaml["portForwards"][0]["hostIP"], "127.0.0.1");
-        // Provisioning travels in the template, so the first boot is the one
-        // that installs the recipe.
-        assert!(template.contains("provision:"));
-        assert!(template.contains("SF_STEP"));
-    }
-
-    /// The choice of OS reaches both halves: the image Lima boots and the
-    /// script that provisions it.
-    #[test]
-    fn an_oracle_linux_machine_boots_oracle_linux() {
-        let mut oracle = config();
-        oracle.os = BaseOs::OracleLinux10;
-        let yaml: Value =
-            serde_yaml::from_str(&LimaRuntime::default().template("env-workbench", &oracle, 45123))
-                .unwrap();
-        for image in yaml["images"].as_array().unwrap() {
-            assert!(image["location"].as_str().unwrap().contains("/OL10/"));
-        }
-        let payload = LimaRuntime::default().payload(&oracle);
-        assert!(payload.contains("export HATAGO_OS=oracle-linux\n"));
-        let ubuntu = LimaRuntime::default().payload(&config());
-        assert!(ubuntu.contains("export HATAGO_OS=ubuntu\n"));
-    }
-
-    /// A machine is allowed to run nothing. Lima refuses a forward to port
-    /// zero, so there must be no forward at all rather than an empty one.
-    #[test]
-    fn a_machine_without_a_service_publishes_no_port() {
-        let mut bare = config();
-        bare.command = String::new();
-        bare.web_port = 0;
-        let template = LimaRuntime::default().template("env-workbench", &bare, 45123);
-
-        assert!(!template.contains("portForwards"));
-        assert!(!template.contains("guestPort"));
-        // It is still a machine: sized, provisioned and bootable.
-        assert!(template.contains("cpus: 4"));
-        assert!(template.contains("provision:"));
-    }
-
-    #[test]
-    fn recreating_the_same_machine_keeps_its_mac() {
-        let runtime = LimaRuntime::default();
-        let network = |id: &str, config: &VmConfig, port| {
-            let yaml: Value = serde_yaml::from_str(&runtime.template(id, config, port)).unwrap();
-            yaml["networks"][0]["macAddress"].clone()
-        };
-        let first = network("env-workbench", &config(), 45123);
-        let mut changed = config();
-        changed.name = "renamed".into();
-        assert_eq!(first, network("env-workbench", &changed, 45124));
-        assert_ne!(first, network("env-other", &config(), 45123));
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn inspect_reads_the_lan_lease_without_changing_loopback_access() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!(
-            "lima-test-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir(&dir).unwrap();
-        let executable = dir.join("limactl");
-        std::fs::write(
-            &executable,
-            r#"#!/bin/bash
-cd "$(dirname "$0")"
-if [ "$1" = list ]; then
-  cat instance.json
-else
-  script=$(cat)
-  case "$script" in
-    *'ip -j -4 addr show dev lima0'*) cat lease.json ;;
-    *versions.json*) sleep 6; echo '{}' ;;
-    *) exit 1 ;;
-  esac
-fi
-"#,
-        )
-        .unwrap();
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-            .await
-            .unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let mut instance = serde_json::json!({
-            "name": "sf-dev-env-workbench", "status": "Running", "sshLocalPort": 60022,
-            "config": {"portForwards": [{"hostPort": port}], "networks": [{
-                "interface": "lima0", "macAddress": "02:11:22:33:44:55"
-            }]}
-        });
-        std::fs::write(dir.join("instance.json"), instance.to_string()).unwrap();
-        let runtime = LimaRuntime {
-            executable: executable.to_string_lossy().into_owned(),
-            ..Default::default()
-        };
-        for address in [Some("192.168.1.41"), Some("192.168.1.42"), None] {
-            let entries = address
-                .map(|ip| serde_json::json!([{"family":"inet", "local":ip, "scope":"global"}]))
-                .unwrap_or(serde_json::json!([]));
-            let lease = serde_json::json!([
-                {"ifname":"eth0", "addr_info":[{"family":"inet", "local":"192.168.5.15", "scope":"global"}]},
-                {"ifname":"lima0", "addr_info":entries}
-            ]);
-            std::fs::write(dir.join("lease.json"), lease.to_string()).unwrap();
-            let observation =
-                tokio::time::timeout(Duration::from_secs(5), runtime.inspect("env-workbench"))
-                    .await
-                    .expect("lease inspection must not wait for versions")
-                    .unwrap();
-            assert_eq!(observation.lan_address.as_deref(), address);
-            assert_eq!(
-                observation.mac_address.as_deref(),
-                Some("02:11:22:33:44:55")
-            );
-            assert!(observation.service_ready);
-            assert_eq!(
-                observation.ssh_command.as_deref(),
-                Some("ssh -p 60022 dev@127.0.0.1")
-            );
-            assert_eq!(
-                observation.web_url,
-                Some(format!("http://127.0.0.1:{port}"))
-            );
-        }
-        instance["status"] = "Stopped".into();
-        std::fs::write(dir.join("instance.json"), instance.to_string()).unwrap();
-        let stopped = runtime.inspect("env-workbench").await.unwrap();
-        assert!(stopped.lan_address.is_none());
-        assert!(!stopped.service_ready);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    /// A `limactl` that answers from files next to it, so a create can be
-    /// driven without a hypervisor. `list` reports the instance, `start`
-    /// records that it ran, and a shell answers the scripts the runner sends.
-    /// The recipe is matched first: its own text mentions the log it writes.
-    fn fake_lima(instance: &Value, provisioning_log: &str) -> (std::path::PathBuf, LimaRuntime) {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!(
-            "lima-test-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir(&dir).unwrap();
-        let executable = dir.join("limactl");
-        std::fs::write(
-            &executable,
-            r#"#!/bin/bash
-cd "$(dirname "$0")"
-case "$1" in
-  list) if [ -e started ]; then sed 's/"Stopped"/"Running"/' instance.json; else cat instance.json; fi ;;
-  start) touch started; echo 'INFO[0001] READY. Run `limactl shell` to open the shell.' >&2 ;;
-  stop) touch stopped ;;
-  shell)
-    script=$(cat)
-    case "$script" in
-      *SELF_HOST_MISE_TOML_B64*) touch provisioned; echo 'SF_STEP ready' ;;
-      *cloud-init-output.log*) cat provisioning.log ;;
-      *'ip -j -4 addr show dev lima0'*) echo '[]' ;;
-      *versions.json*) echo '{}' ;;
-      *) exit 1 ;;
-    esac ;;
-  *) exit 1 ;;
-esac
-"#,
-        )
-        .unwrap();
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
-        std::fs::write(dir.join("instance.json"), instance.to_string()).unwrap();
-        std::fs::write(dir.join("provisioning.log"), provisioning_log).unwrap();
-        let runtime = LimaRuntime {
-            executable: executable.to_string_lossy().into_owned(),
-            ..Default::default()
-        };
-        (dir, runtime)
-    }
-
-    /// Lima only warns when the first boot's script fails, and reports the
-    /// machine ready anyway. The guest's own `SF_STEP failed:<step>` is what
-    /// says the create failed, and it says at which step.
-    #[tokio::test]
-    async fn a_create_whose_guest_fails_a_step_ends_failed_at_that_step() {
-        let instance = serde_json::json!({
-            "name": "sf-dev-env-workbench", "status": "Stopped", "sshLocalPort": 0,
-            "config": {"portForwards": [], "networks": []}
-        });
-        let log = "SF_STEP system-packages\nSF_STEP mise\nSF_STEP checks\n\
-                   Error: Cannot find module 'node-pty'\nSF_STEP failed:checks\n\
-                   Cloud-init v. 24.4 finished\n";
-        let (dir, runtime) = fake_lima(&instance, log);
-        let (progress, mut received) = mpsc::unbounded_channel();
-
-        let result = runtime
-            .execute_with_progress("env-workbench", "create", &config(), progress)
-            .await;
-
-        let error = result.expect_err("a failed provisioning must fail the create");
-        assert!(error.contains("checks"), "{error}");
-        let mut steps = Vec::new();
-        while let Ok(progress) = received.try_recv() {
-            steps.extend(progress.step);
-        }
-        assert_eq!(steps.first().map(String::as_str), Some("booting"));
-        assert_eq!(steps.last().map(String::as_str), Some("checks"));
-        assert!(!steps.iter().any(|step| step == "ready"));
-        // The machine stays up: the Operator reads its log and runs an update.
-        assert!(!dir.join("stopped").exists());
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    /// A create that finds its machine already up is a retry after a failed
-    /// provisioning. cloud-init only fires once, so the runner runs the recipe
-    /// over a shell, the way an update does, rather than calling the machine
-    /// ready because it is on.
-    #[tokio::test]
-    async fn retrying_a_create_on_a_running_machine_reprovisions_it() {
-        let instance = serde_json::json!({
-            "name": "sf-dev-env-workbench", "status": "Running", "sshLocalPort": 0,
-            "config": {"portForwards": [], "networks": []}
-        });
-        let (dir, runtime) = fake_lima(&instance, "SF_STEP failed:checks\n");
-        let (progress, mut received) = mpsc::unbounded_channel();
-
-        let observation = runtime
-            .execute_with_progress("env-workbench", "create", &config(), progress)
-            .await
-            .unwrap();
-
-        assert!(dir.join("provisioned").exists());
-        assert_eq!(observation.step.as_deref(), Some("ready"));
-        let mut steps = Vec::new();
-        while let Ok(progress) = received.try_recv() {
-            steps.extend(progress.step);
-        }
-        assert_eq!(steps, ["provisioning", "ready"]);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    /// Every image Lima may pick must carry a digest, or a machine would boot
-    /// whatever the mirror served that day.
-    #[test]
-    fn every_image_is_pinned_by_digest() {
-        for (os, origin) in [
-            (BaseOs::Ubuntu2404, "https://cloud-images.ubuntu.com/"),
-            (BaseOs::OracleLinux10, "https://yum.oracle.com/templates/"),
-        ] {
-            let arches: Vec<_> = images(os).iter().map(|(arch, _, _)| *arch).collect();
-            assert_eq!(arches, ["aarch64", "x86_64"]);
-            for (_, location, digest) in images(os) {
-                assert!(location.starts_with(origin));
-                assert!(digest.starts_with("sha256:"));
-            }
-        }
-    }
-
-    fn proc(busy: u64, idle: u64, memory_available: u64) -> String {
-        format!(
-            "cpu  {busy} 0 0 {idle} 0 0 0 0\n\
-             MemTotal:       4000000 kB\n\
-             MemAvailable:   {memory_available} kB\n\
-             NET 1000 2000\n"
-        )
-    }
-
-    /// CPU time only climbs, so a percentage is the difference between two
-    /// readings. The first one has nothing to subtract and reports none.
-    #[test]
-    fn cpu_is_a_difference_and_the_first_reading_has_none() {
-        let (first, reading) = parse_usage(&proc(100, 900, 1000000), None).unwrap();
-        assert_eq!(first.cpu_percent, 0.0);
-
-        // Half the next interval was spent working.
-        let (second, _) = parse_usage(&proc(600, 1400, 1000000), Some(reading)).unwrap();
-        assert!((second.cpu_percent - 50.0).abs() < 0.001);
-    }
-
-    /// Memory is what is in use, not what is allocated: a machine that caches
-    /// aggressively is not a machine that is full.
-    #[test]
-    fn memory_is_what_the_machine_cannot_get_back() {
-        let (usage, _) = parse_usage(&proc(100, 900, 1000000), None).unwrap();
-
-        assert_eq!(usage.memory_limit_bytes, 4000000 * 1024);
-        assert_eq!(usage.memory_bytes, (4000000 - 1000000) * 1024);
-        assert_eq!((usage.rx_bytes, usage.tx_bytes), (1000, 2000));
-    }
-
-    /// A reading the machine could not produce is refused rather than
-    /// recorded as a machine using nothing.
-    #[test]
-    fn an_unreadable_machine_reports_nothing_rather_than_zero() {
-        assert!(parse_usage("", None).is_none());
-        assert!(parse_usage("MemTotal: 100 kB\n", None).is_none());
-    }
-}
+mod tests;

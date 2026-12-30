@@ -5,6 +5,7 @@ import {
   LogView,
   LogViewLine,
   Pane,
+  Progress,
   Split,
   Splitter,
   StepList,
@@ -104,7 +105,7 @@ export function LastRun({
         key: step.name,
         label: stepLabel(step.name),
         state: step.state,
-        meta: meta(step, run),
+        meta: meta(step, run, operation),
         detail:
           !wide && step === shown ? (
             <div className="run-detail">
@@ -176,8 +177,13 @@ export function LastRun({
  * printed. The list has its own words for a step that is going or that was
  * not needed; a step still ahead says nothing until the run is over.
  */
-function meta(step: StepView, run: Run): string | undefined {
-  if (step.state === "running" || step.state === "skipped") return undefined;
+function meta(step: StepView, run: Run, operation: Operation): string | undefined {
+  if (step.state === "running") {
+    const progress = operation?.progress;
+    if (!progress) return undefined;
+    return progress.percent != null ? `${progress.percent}%` : progress.label;
+  }
+  if (step.state === "skipped") return undefined;
   if (step.state === "pending") return run.status === "running" ? "" : "Not run";
   const lines = step.output.length;
   return [
@@ -209,8 +215,19 @@ function Output({
   const lines = step.output.slice(-OUTPUT_LINES);
   const report = operation?.error;
   const reason = report?.error ?? message ?? "The step failed.";
+  const progress = step.state === "running" ? operation?.progress : null;
   return (
     <>
+      {progress ? (
+        <div className="run-progress">
+          <Progress
+            label={progress.label}
+            value={progress.percent ?? undefined}
+            max={100}
+            valueText={progress.detail ?? undefined}
+          />
+        </div>
+      ) : null}
       <LogView
         follow={step.state !== "done"}
         aria-label={`${stepLabel(step.name)} output`}

@@ -1027,6 +1027,7 @@ button.group-line:hover .group-name > .mono { text-decoration: underline; }
 .run-steps { display: grid; gap: var(--spacing-sm); align-content: start; justify-items: start; padding: var(--spacing-lg) var(--spacing-xl); }
 .run-steps > .step-list { justify-self: stretch; }
 .split > .pane.run-output { display: flex; flex-direction: column; overflow: hidden; }
+.run-progress { padding: var(--spacing-md) var(--spacing-lg); border-block-end: 1px solid var(--color-border); }
 .run-output > .logview { flex: 1 1 auto; min-height: 0; }
 /* A step's output is read in half a panel, so its lines wrap: the Logs tab
    keeps a log's columns, this pane keeps the reader from scrolling sideways
@@ -1037,6 +1038,7 @@ button.group-line:hover .group-name > .mono { text-decoration: underline; }
 .run-list { padding: 0 var(--spacing-xl) var(--spacing-xl); }
 .run-empty { padding: var(--spacing-xl); }
 .run-detail { display: grid; gap: var(--spacing-sm); justify-items: start; padding-block-end: var(--spacing-sm); }
+.run-detail > .run-progress { justify-self: stretch; padding: var(--spacing-sm) 0; border: 0; }
 .run-detail > .logview { justify-self: stretch; max-height: 24em; border-radius: var(--radius-md); }
 .run-detail > p { margin: 0; }
 .run-detail > .run-note { padding: 0; border: 0; }

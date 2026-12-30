@@ -221,11 +221,13 @@ async fn inspection_persists_the_current_lan_lease_and_clears_an_absent_one() {
 }
 
 /// A machine's name is its own under the DNS Suffix, and what the Operator
-/// copies reaches the machine by that name (ADR-0025). Lima reports loopback
-/// forwards; the record says `foo.home.lan`.
+/// copies reaches a bridged machine by that name (ADR-0025). Lima reports
+/// loopback forwards; the record says `foo.home.lan`.
 #[tokio::test]
 async fn a_machine_is_named_under_the_suffix_and_reached_by_that_name() {
-    let (app, _) = app(FakeRuntime::new()).await;
+    let runtime = FakeRuntime::new();
+    *runtime.network.lock().await = (Some("02:11:22:33:44:55".into()), None);
+    let (app, _) = app(runtime).await;
     let (status, created) = request(
         &app,
         Method::POST,
@@ -241,6 +243,26 @@ async fn a_machine_is_named_under_the_suffix_and_reached_by_that_name() {
     assert_eq!(current["hostname"], "foo.home.lan");
     assert_eq!(current["web_url"], "http://foo.home.lan:3000");
     assert_eq!(current["ssh_command"], "ssh dev@foo.home.lan");
+}
+
+#[tokio::test]
+async fn a_machine_without_a_lan_interface_keeps_loopback_access() {
+    let (app, _) = app(FakeRuntime::new()).await;
+    let (status, created) = request(
+        &app,
+        Method::POST,
+        "/virtual-machines",
+        Some(json!({"request_id":"usermode-1", "config":config("bar")})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{created}");
+    assert_eq!(created["hostname"], "bar.home.lan");
+    let uri = format!("/virtual-machines/{}", created["id"].as_str().unwrap());
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let (_, current) = request(&app, Method::GET, &uri, None).await;
+    assert_eq!(current["hostname"], "bar.home.lan");
+    assert_eq!(current["web_url"], "http://127.0.0.1:54321");
+    assert_eq!(current["ssh_command"], "ssh -p 60022 dev@127.0.0.1");
 }
 
 /// The machine's Record answers with its lease, moves when the lease does,

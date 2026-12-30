@@ -55,8 +55,12 @@ pub enum BaseOs {
     #[default]
     #[serde(rename = "ubuntu-24.04")]
     Ubuntu2404,
+    #[serde(rename = "ubuntu-26.04")]
+    Ubuntu2604,
     #[serde(rename = "oracle-linux-10")]
     OracleLinux10,
+    #[serde(rename = "arch-linux")]
+    ArchLinux,
 }
 
 impl VmConfig {
@@ -125,11 +129,22 @@ pub enum OperationStatus {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct OperationProgress {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub percent: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Operation {
     pub action: String,
     pub status: OperationStatus,
     #[serde(default)]
     pub step: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<OperationProgress>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<ErrorReport>,
 }
@@ -178,11 +193,11 @@ impl EnvironmentRecord {
     }
 
     /// How the Operator reaches the machine: by its name, straight to its LAN
-    /// address (ADR-0025). The runtime reports loopback forwards, which say
-    /// the machine is there to be reached; the name is what gets copied. A
-    /// machine without a name keeps the forwards.
+    /// address (ADR-0025), when the machine has a bridged LAN interface. A
+    /// machine without a name or without a bridged interface keeps Lima's
+    /// loopback forwards.
     fn reach_by_name(&mut self, ssh_command: Option<String>, web_url: Option<String>) {
-        if self.hostname.is_empty() {
+        if self.hostname.is_empty() || (self.mac_address.is_none() && self.lan_address.is_none()) {
             self.ssh_command = ssh_command;
             self.web_url = web_url;
             return;
@@ -279,6 +294,8 @@ pub struct RuntimeProgress {
     pub log: String,
     /// Whatever the guest printed. It goes to the event log, not the record.
     pub output: String,
+    /// `Some(Some(p))` updates live step progress; `Some(None)` clears it.
+    pub progress: Option<Option<OperationProgress>>,
 }
 
 #[allow(
@@ -398,6 +415,7 @@ impl Environments {
                     if let Some(operation) = record.operation.as_mut() {
                         operation.status = OperationStatus::Interrupted;
                         operation.step = None;
+                        operation.progress = None;
                         operation.error = Some(ErrorReport::plain(
                             "The Platform restarted before this operation finished.",
                         ));
@@ -717,6 +735,7 @@ pub(crate) async fn create<S: StateStore>(
             action: "create".into(),
             status: OperationStatus::Running,
             step: None,
+            progress: None,
             error: None,
         }),
         log: String::new(),
@@ -964,6 +983,7 @@ pub(crate) async fn action<S: StateStore>(
             action: effective_action.clone(),
             status: OperationStatus::Running,
             step: None,
+            progress: None,
             error: None,
         });
         if let Err(message) = save(&state.store, &next).await {
@@ -1000,6 +1020,7 @@ pub(crate) async fn run_operation<S: StateStore>(
             action: action.clone(),
             status: OperationStatus::Running,
             step: None,
+            progress: None,
             error: None,
         });
         let config = record.config.clone();
@@ -1089,6 +1110,7 @@ pub(crate) async fn run_operation<S: StateStore>(
                     action: action.clone(),
                     status: OperationStatus::Succeeded,
                     step,
+                    progress: None,
                     error: None,
                 });
                 remove = action == "delete" && record.state == VmState::Missing;
@@ -1106,6 +1128,7 @@ pub(crate) async fn run_operation<S: StateStore>(
                     action: action.clone(),
                     status: OperationStatus::Failed,
                     step,
+                    progress: None,
                     error: Some(ErrorReport::plain(message)),
                 });
             }
@@ -1133,6 +1156,7 @@ pub(crate) async fn run_operation<S: StateStore>(
                     action: action.clone(),
                     status: OperationStatus::Failed,
                     step,
+                    progress: None,
                     error: Some(ErrorReport::plain(format!(
                         "Could not save operation result: {error}"
                     ))),
@@ -1165,10 +1189,10 @@ async fn persist_progress<S: StateStore>(
     action: &str,
     progress: RuntimeProgress,
 ) {
-    events::append(id, action, &progress.output).await;
-    // The guest prints thousands of lines and a step a minute. Only a step is
-    // worth a full rewrite of Platform State.
-    if progress.step.is_none() && progress.log.is_empty() {
+    if !progress.output.is_empty() {
+        events::append(id, action, &progress.output).await;
+    }
+    if progress.step.is_none() && progress.log.is_empty() && progress.progress.is_none() {
         return;
     }
     if let Some(step) = &progress.step {
@@ -1181,13 +1205,29 @@ async fn persist_progress<S: StateStore>(
     let Some(record) = next.iter_mut().find(|record| record.id == id) else {
         return;
     };
+    let mut changed = false;
     if let Some(step) = progress.step
         && let Some(operation) = record.operation.as_mut()
+        && operation.step.as_deref() != Some(step.as_str())
     {
         operation.step = Some(step);
+        if progress.progress.is_none() {
+            operation.progress = None;
+        }
+        changed = true;
     }
-    append_log(&mut record.log, &progress.log);
-    if save(&state.store, &next).await.is_ok() {
+    if let Some(next_progress) = progress.progress
+        && let Some(operation) = record.operation.as_mut()
+        && operation.progress != next_progress
+    {
+        operation.progress = next_progress;
+        changed = true;
+    }
+    if !progress.log.is_empty() {
+        append_log(&mut record.log, &progress.log);
+        changed = true;
+    }
+    if changed && save(&state.store, &next).await.is_ok() {
         *records = Some(next);
     }
 }

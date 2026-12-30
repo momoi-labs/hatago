@@ -391,7 +391,11 @@ export type Metrics = {
 };
 
 /** The Linux a Virtual machine boots. */
-export type BaseOs = "ubuntu-24.04" | "oracle-linux-10";
+export type BaseOs =
+  | "ubuntu-24.04"
+  | "ubuntu-26.04"
+  | "oracle-linux-10"
+  | "arch-linux";
 
 /** A Virtual machine's saved settings. `applied_config` is what the Host has
  * actually installed; `config` is what the Operator last saved.
@@ -417,12 +421,19 @@ export type EnvironmentConfig = {
   web_port: number;
 };
 
+export type OperationProgress = {
+  label: string;
+  percent?: number | null;
+  detail?: string | null;
+};
+
 /** A durable lifecycle action. It outlives the request that started it, so an
  * interrupted one is still here to retry. */
 export type Operation = {
   action: string;
   status: string;
   step?: string | null;
+  progress?: OperationProgress | null;
   error?: Report | null;
 } | null;
 
