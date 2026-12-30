@@ -269,7 +269,7 @@ pub fn print_bootstrap_instructions(result: &BootstrapResult) {
             println!();
             println!("  Set up another Linux/macOS machine:");
             println!(
-                "  curl -fsSL https://raw.githubusercontent.com/momoi-labs/self-host/main/install.sh | HATAGO_BINARY_ONLY=1 bash && hatago trust-ca --from console.{} --fingerprint '{}'",
+                "  curl -fsSL https://raw.githubusercontent.com/momoi-labs/hatago/main/install.sh | HATAGO_BINARY_ONLY=1 bash && hatago trust-ca --from console.{} --fingerprint '{}'",
                 result.dns_suffix, fingerprint
             );
         }

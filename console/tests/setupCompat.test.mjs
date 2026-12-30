@@ -37,7 +37,7 @@ function sandbox(t) {
 test("the release command keeps the repository URL and skips Host setup under either name", () => {
   assert.equal(
     installReleaseCommand("v1.2.3"),
-    "curl -fsSL https://raw.githubusercontent.com/momoi-labs/self-host/main/install.sh | HATAGO_BINARY_ONLY=1 SELF_HOST_BINARY_ONLY=1 bash -s -- 'v1.2.3'",
+    "curl -fsSL https://raw.githubusercontent.com/momoi-labs/hatago/main/install.sh | HATAGO_BINARY_ONLY=1 SELF_HOST_BINARY_ONLY=1 bash -s -- 'v1.2.3'",
   );
 });
 

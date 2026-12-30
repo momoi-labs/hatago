@@ -76,7 +76,7 @@ homebrew_casks:
     binaries: [hatago]
     custom_block: |
       binary "hatago", target: "self-host"
-    homepage: https://github.com/momoi-labs/self-host
+    homepage: https://github.com/momoi-labs/hatago
     description: Publish applications on your own LAN
     skip_upload: auto
     repository:
@@ -97,7 +97,7 @@ homebrew_casks:
 aurs:
   - name: self-host-bin
     ids: [linux]
-    homepage: https://github.com/momoi-labs/self-host
+    homepage: https://github.com/momoi-labs/hatago
     description: Publish applications on your own LAN
     license: MIT AND ISC
     # Generate the recipe locally, but do not publish until AUR access is ready.
@@ -123,7 +123,7 @@ nfpms:
     package_name: self-host-bin
     maintainer: momoi-labs
     file_name_template: "{{ .ConventionalFileName }}"
-    homepage: https://github.com/momoi-labs/self-host
+    homepage: https://github.com/momoi-labs/hatago
     description: Publish applications on your own LAN
     license: MIT AND ISC
     formats: [archlinux, deb, rpm]
@@ -172,7 +172,7 @@ changelog:
 release:
   github:
     owner: momoi-labs
-    name: self-host
+    name: hatago
   prerelease: auto
   footer: |
-    **Full changelog:** https://github.com/momoi-labs/self-host/compare/{{ .PreviousTag }}...{{ .Tag }}
+    **Full changelog:** https://github.com/momoi-labs/hatago/compare/{{ .PreviousTag }}...{{ .Tag }}

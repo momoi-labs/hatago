@@ -69,7 +69,9 @@ trap 'kill "$server"' EXIT
 cat > /stubs/curl <<'SH'
 #!/usr/bin/env bash
 set -eu
-base=https://github.com/momoi-labs/self-host/releases/download
+base=https://github.com/momoi-labs/hatago/releases/download
+legacy=https://github.com/momoi-labs/self-host/releases/download
+if [[ "$2" = "$legacy/"* ]]; then base=$legacy; fi
 [[ "$2" = "$base/"* ]]
 echo "${2#$base/}" >> /requests
 exec /usr/bin/curl "$1" "http://localhost:8123/${2#$base/}" "${@:3}"

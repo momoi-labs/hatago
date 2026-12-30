@@ -134,12 +134,12 @@ working without migration:
 - Console `localStorage` reads `hatago:apps-view` and `hatago:layout:<key>`
   first, falling back to `self-host:*` when absent.
 
-## Deferred GitHub repository rename
+## GitHub repository rename
 
-The GitHub repository stays `momoi-labs/self-host` for this release. Renaming
-the repository, remotes, tap references, and raw installer URLs is deferred to
-a separate owner decision so release downloads and pinned scripts do not break
-during the technical rename.
+For `v0.32.0`, we rename the GitHub repository to `momoi-labs/hatago`.
+GitHub redirects existing `momoi-labs/self-host` links to the new repository.
+We publish both `hatago_*` and `self-host_*` archives so the `v0.31.0`
+installer can still download the filename it expects after the redirect.
 
 ## Consequences
 

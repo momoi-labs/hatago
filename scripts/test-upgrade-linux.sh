@@ -20,7 +20,7 @@ cp crates/console-assets/Cargo.toml "$work/crates/console-assets/"
 	cd "$cache/legacy"
 	for asset in checksums.txt "self-host_v0.31.0_$target.tar.gz" self-host-bin_0.31.0_amd64.deb; do
 		if [[ ! -s "$asset" ]]; then
-			curl -fsSL --retry 3 "https://github.com/momoi-labs/self-host/releases/download/v0.31.0/$asset" -o "$asset.part"
+			curl -fsSL --retry 3 "https://github.com/momoi-labs/hatago/releases/download/v0.31.0/$asset" -o "$asset.part"
 			mv "$asset.part" "$asset"
 		fi
 	done

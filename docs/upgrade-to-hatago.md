@@ -4,9 +4,10 @@
 without moving Platform State, recreating containers, re-issuing certificates,
 or restarting native Applications.
 
-> The GitHub repository remains `momoi-labs/self-host` for this release. Keep
-> using `momoi-labs/self-host` for release downloads, installer URLs, and issue
-> links.
+> For `v0.32.0`, the GitHub repository moves to `momoi-labs/hatago`.
+> GitHub redirects existing `momoi-labs/self-host` links. Hosts running
+> `v0.31.0` can still upgrade because the release includes both `hatago_*`
+> and `self-host_*` archives.
 
 ## What changes vs what stays frozen
 
@@ -59,7 +60,7 @@ Take a backup of `~/.config/self-host/` with the daemon stopped first (see
 ### Linux: `install.sh`
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/momoi-labs/self-host/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/momoi-labs/hatago/main/install.sh | bash
 ```
 
 The installer verifies `checksums.txt`, downloads
@@ -79,7 +80,7 @@ sudo systemctl restart self-host.service
 Linux packages keep the `self-host-bin` bridge package name (with
 `provides: [self-host, hatago]`) so package managers upgrade cleanly in place.
 Download the package and `checksums.txt` from
-[GitHub Releases](https://github.com/momoi-labs/self-host/releases), verify the
+[GitHub Releases](https://github.com/momoi-labs/hatago/releases), verify the
 checksum, and install:
 
 ```bash
@@ -128,7 +129,7 @@ failed, rollback uses the single installed primary unit.
 On an existing macOS Host:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/momoi-labs/self-host/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/momoi-labs/hatago/main/install.sh | bash
 ```
 
 On a configured Host, the installer updates `/usr/local/bin/hatago` and
@@ -146,7 +147,7 @@ To update the privileged helper and s6 too, opt in during a maintenance
 window. The legacy setting is `SELF_HOST_UPDATE_MACOS_HELPER=1`.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/momoi-labs/self-host/main/install.sh |
+curl -fsSL https://raw.githubusercontent.com/momoi-labs/hatago/main/install.sh |
   HATAGO_UPDATE_MACOS_HELPER=1 bash
 ```
 
@@ -258,7 +259,7 @@ For a script or package install, follow these steps.
    under `/usr/local/bin`, run
 
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/momoi-labs/self-host/main/install.sh |
+   curl -fsSL https://raw.githubusercontent.com/momoi-labs/hatago/main/install.sh |
      HATAGO_BINARY_ONLY=1 INSTALL_DIR=/usr/local/bin bash -s -- v0.31.0
    ```
 
