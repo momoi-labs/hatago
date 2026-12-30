@@ -536,17 +536,7 @@ async fn finish<S: StateStore>(
         };
         remember_import(
             &state.store,
-            &Import {
-                task_id: task_id.clone(),
-                database_application_id: app.id.clone(),
-                connection_id: checked.connection_id,
-                consumer_application_id: checked.consumer_application_id,
-                file_name: session.file_name.clone(),
-                file_bytes: session.size,
-                created_at: audit::timestamp(),
-                imported_objects: None,
-                database: Some(checked.database),
-            },
+            &checked.into_import(&app.id, &task_id, session.file_name.clone(), session.size),
         )
         .await
         .inspect_err(|_| give_back())?;

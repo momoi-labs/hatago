@@ -93,6 +93,7 @@ GET /databases/{id} Read
 DELETE /databases/{id} Delete
 POST /databases/{id}/redeploy DatabasesWrite
 POST /databases/{id}/connections DatabasesWrite
+POST /databases/{id}/host-connections Host
 DELETE /databases/{id}/connections/{connection} DatabasesWrite
 POST /databases/{id}/connections/{connection}/reveal SecretsRead
 POST /databases/{id}/connections/{connection}/import DatabasesWrite

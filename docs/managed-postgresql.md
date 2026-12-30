@@ -67,6 +67,65 @@ consumer again with that Variable is refused until you disconnect the failed
 connection. Disconnect is refused while the consumer's container keeps
 restarting: stop the consumer first.
 
+## Connect a Host client
+
+A Host client runs on the same Host outside Hatago. For example, to give
+`sewa-controller.service` its own database on the running server `main`, run
+the following commands.
+
+```sh
+hatago db connect main --host-client sewa-controller --database sewa_controller
+hatago db show main
+hatago db url main --host-client sewa-controller
+```
+
+`connect` reports the loopback endpoint. `show` lists connections and their
+status. `url` prints only the connection URL, including the password. Store it
+in the service's private configuration and reload the service. Hatago does
+not set a Variable or manage the service.
+
+Choose a name of 1 to 63 lowercase ASCII letters, digits, hyphens or
+underscores, starting with a letter or digit. The name identifies one
+connection per server. Omit `--database` to create a database with a generated
+name. To join a database the Platform already manages, use `--existing` in
+place of `--database`. Each connection gets its own restricted login. Logins
+that share a database act as its common owner, as for Applications.
+
+### Who can reach the port
+
+Docker publishes PostgreSQL only on `127.0.0.1:<port>`. Any local process
+can try the port. The client name does not identify a process to PostgreSQL.
+SCRAM-SHA-256 authenticates the login, so protect the URL and keep it out of
+logs. Creating a Host client requires the `host` scope. Revealing the URL
+separately requires `secrets:read`.
+
+Host clients and Native Applications share one automatically chosen port per
+server. PostgreSQL restarts to bind the first loopback connection and again
+to unbind the last one. Plan for other connections to reconnect at those
+times. The port stays reserved through stop, start, restart, redeploy and
+backup settings changes. A later first connection may get a different port.
+
+### Revoke or retry
+
+```sh
+hatago db disconnect main --host-client sewa-controller
+```
+
+Disconnect disables the login, clears its password and ends its sessions.
+The database and other logins stay. If the server is unavailable, the
+connection stays `revoking` and blocks server removal. Start the server and
+retry the disconnect.
+
+A failed connection reserves its name until you disconnect it. If the
+database was created before the failure, reconnect with
+`hatago db connect main --host-client sewa-controller --existing sewa_controller`.
+Give the service the new URL.
+
+**Downgrading with Host client connections is unsupported.** An older daemon
+can mistake them for Applications with empty IDs, drop the loopback binding
+or fail to revoke access. Disconnect every Host client and verify revocation
+with the current version before reverting.
+
 ## Extensions and custom images
 
 A new server runs the Platform image `postgres-<major>-backups`: the official
@@ -149,7 +208,7 @@ image with the backup configuration, creates the repository, turns WAL
 archiving on and takes the first full backup. PostgreSQL restarts once.
 While backups are on, a server with consumers also joins its own bridge
 network, so pgBackRest can reach the bucket. No other Application joins that
-bridge, and the server still publishes no port.
+bridge. Backups add no published port and leave any loopback binding in place.
 Turning backups off restarts it once more without the backup configuration
 and keeps the image. The repository stays in the bucket.
 
@@ -202,6 +261,21 @@ passwords the source had at that moment. It has no connections, and its backups 
 To put restored data in place of a damaged database, restore, check the new
 server, then connect the Application to it from its Connections tab as an
 existing database.
+
+After a point-in-time restore, reconnect each Host client to the restored
+server with `hatago db connect <db> --host-client <name> --existing <db>`.
+The first argument names the restored server and the last names the database
+inside it. For example, to switch the controller to the restored data, run
+
+```sh
+hatago db connect main-restored --host-client sewa-controller --existing sewa_controller
+hatago db url main-restored --host-client sewa-controller
+```
+
+Replace the URL in the service's private configuration and reload it. Verify
+that it reaches the restored data before disconnecting it from the source.
+The restore copied PostgreSQL roles and passwords as of the recovery time.
+Review those logins before allowing clients onto the restored server.
 
 A restore that fails leaves the new server in the list with the status
 `failed`. Remove it before you try again.
@@ -295,10 +369,14 @@ starts like a pg_dump script, and a directory dump holds a `toc.dat`. When it
 cannot tell, for example for a compressed file, nothing is preselected and
 Import waits for the type to be chosen.
 
-The import goes into a connected Application's database, as that
-connection's role, or into a database with no Application connected. For the
-latter, choose **A new database** as the consumer database and name it, with
-the same rules as above. The import creates it first, with its own login that
+An import can target a ready Application or Host client connection. It runs
+as that connection's role. For a Host client, use the connection ID from
+`GET /databases/{id}` for an upload or a path on the Host. Import history
+keeps the Host client name after disconnect.
+
+An import can also target a database with no connection. Choose **A new
+database** as the consumer database and name it with the same rules as
+above. The import creates it first, with its own login that
 owns it, and restores as that login. The Imports tab lists the import with the
 database name. Later imports can choose that database again, and an
 Application connects to it later as an **Existing database**. Nothing else holds it back: the consumer Application may
@@ -373,12 +451,13 @@ Every endpoint requires Operator authentication. Mutations return a Task id.
 | Endpoint | Request or result |
 | --- | --- |
 | `POST /databases` | `{ "name": "database", "major": 19 }`; optional `"custom_image": "<custom image id>"` runs that image in place of the Platform one. It must be built and run the same major version |
-| `GET /databases/{id}` | Version, volume, readiness, connection metadata and `image_outdated` |
+| `GET /databases/{id}` | Version, volume, readiness, `image_outdated`, `loopback_port` (null when unbound) and connections. Each has `kind` (`application` or `host_client`). Host client rows include `host_client` and empty `consumer_application_id` and `variable` |
 | `POST /databases/{id}/redeploy` | Recreate the container and check readiness |
 | `POST /databases/{id}/connections` | `{ "consumer_application_id": "...", "variable": "DATABASE_URL", "database": { "new": "mochi_cut" } }`; `{ "existing": "mochi_cut" }` joins a database the Platform made; without `database` the name is generated |
-| `GET /databases/{id}/databases` | None; answers the consumer databases the Platform made on the running server, each with `name`, `standalone` (an import made it) and `consumers` |
-| `POST /databases/{id}/connections/{connection}/reveal` | Private URL for a ready connection |
-| `DELETE /databases/{id}/connections/{connection}` | Revoke access and preserve the consumer database |
+| `POST /databases/{id}/host-connections` | Requires `host`. `{ "name": "sewa-controller", "database": { "new": "sewa_controller" } }` uses the same optional database choice as above. Returns 202 with `connection_id` and `task_id`. The connection has no separate Variable Task |
+| `GET /databases/{id}/databases` | Each managed database on the running server has `name`, `standalone` (an import made it), `consumers` (Application IDs) and `host_clients` (names). Both lists exclude failed and revoked connections |
+| `POST /databases/{id}/connections/{connection}/reveal` | Requires `secrets:read`. Private URL for a ready connection, with `Cache-Control: no-store` |
+| `DELETE /databases/{id}/connections/{connection}` | Requires `databases:write`. Revoke access and preserve the consumer database |
 | `POST /databases/{id}/connections/{connection}/import` | The whole dump in one request, which cannot resume, as `application/octet-stream`; `X-Upload-Name` carries the percent-encoded file name, `X-Import-Format` the type (`custom`, `tar`, `sql`) when it should not be read from the file; `X-Import-All-Or-Nothing: false` restores past errors |
 | `POST /databases/{id}/imports/uploads` | `{ "connection_id": "...", "name": "app.dump", "size": 1048576, "fingerprint": "...", "format": "custom", "all_or_nothing": true }` starts a resumable upload, or finds the one started for the same connection, name, size and fingerprint; answers `{ "id": "...", "size": 1048576, "received": 0 }`. `"database": "name"` in place of `connection_id` uploads into a database with no connection, made when new. `format` and `all_or_nothing` are optional; a resumed upload takes the latest ones |
 | `GET /databases/{id}/imports/uploads/{upload}` | None; answers `{ "id", "size", "received" }` |

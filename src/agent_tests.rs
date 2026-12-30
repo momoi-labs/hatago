@@ -146,6 +146,11 @@ async fn an_agent_key_cannot_reach_guarded_routes() {
             "/databases/db/connections/c/reveal".to_owned(),
             Value::Null,
         ),
+        (
+            "POST",
+            "/databases/db/host-connections".to_owned(),
+            json!({"name": "controller"}),
+        ),
         ("DELETE", format!("/apps/id/{id}"), Value::Null),
         ("PUT", "/settings".to_owned(), json!({})),
         (
@@ -340,7 +345,12 @@ async fn whoami_names_an_agent_key() {
     assert_eq!(whoami["label"], "claude");
 }
 
-async fn rpc(app: &Router, key: &str, method: &str, params: Value) -> (StatusCode, Value) {
+pub(crate) async fn rpc(
+    app: &Router,
+    key: &str,
+    method: &str,
+    params: Value,
+) -> (StatusCode, Value) {
     call(
         app,
         "POST",
@@ -698,7 +708,7 @@ async fn insert_git_app(store: &FakeStateStore) {
         .unwrap();
 }
 
-async fn host_agent_key(store: &FakeStateStore) -> String {
+pub(crate) async fn host_agent_key(store: &FakeStateStore) -> String {
     let secret = "hostagent000-secret";
     insert_key(
         store,

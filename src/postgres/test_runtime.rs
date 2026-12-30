@@ -13,6 +13,7 @@ pub(super) struct PausedRemoval {
     pub entered: Notify,
     pub release: Notify,
     pub postgres_ready: bool,
+    pub fail_next_deploy: std::sync::atomic::AtomicBool,
     pub postgres_failure: Option<String>,
     pub requests: std::sync::Mutex<Vec<super::runtime::Request>>,
     pub pause_restore: bool,
@@ -225,6 +226,12 @@ impl DockerRuntime for PausedRemoval {
     }
 
     async fn compose_up(&self, project: &ComposeProject) -> Result<(), DockerError> {
+        if self
+            .fail_next_deploy
+            .swap(false, std::sync::atomic::Ordering::Relaxed)
+        {
+            return Err(DockerError::Unavailable("Port is already allocated".into()));
+        }
         self.inner.compose_up(project).await
     }
 

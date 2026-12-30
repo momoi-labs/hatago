@@ -270,6 +270,7 @@ pub const ROUTES: &[(&str, &str, Scope)] = &[
     ("DELETE", "/databases/{id}", Delete),
     ("POST", "/databases/{id}/redeploy", DatabasesWrite),
     ("POST", "/databases/{id}/connections", DatabasesWrite),
+    ("POST", "/databases/{id}/host-connections", Host),
     (
         "DELETE",
         "/databases/{id}/connections/{connection}",

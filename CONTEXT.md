@@ -101,6 +101,9 @@ _Avoid_: bare-metal app, host process (as the product term), s6 service (the sup
 An Application whose Runtime is a service that already runs on the LAN, such as a router's admin page. The Platform runs nothing for it; the proxy forwards its Hostname to a private LAN upstream, optionally pinned by certificate fingerprint (ADR-0039).
 _Avoid_: proxy host, external service, passthrough app
 
+**Host client**:
+A service running on the same Host outside the Platform that connects to managed PostgreSQL over loopback with its own database login (ADR-0041). The Operator gives the service its connection URL.
+
 **Application Account**:
 The dedicated Host account a Native Application runs as: an execution identity the Platform owns, never root and never the Operator's own login. On macOS, deleting the Application retires the account: the record stays, marked retired, so nothing runs as it and its number is never reused (ADR-0032).
 _Avoid_: service user, system user, login (an Application Account is not for people)
