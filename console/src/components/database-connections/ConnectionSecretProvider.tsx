@@ -1,7 +1,7 @@
 import { createContext, use, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { api, asReport, failureOf } from "../../lib/api.js";
-import { connectionPassword } from "../../lib/databaseConnections.js";
+import { abortableConnectionStep, connectionPassword } from "../../lib/databaseConnections.js";
 import type { Report } from "../../lib/types.js";
 import { useToast } from "../Toasts.js";
 
@@ -17,11 +17,7 @@ async function reveal(path: string, signal: AbortSignal): Promise<Credentials> {
 }
 
 async function copy(text: string, signal: AbortSignal) {
-  signal.throwIfAborted();
-  if (navigator.clipboard) {
-    await navigator.clipboard.writeText(text);
-    return;
-  }
+  if (navigator.clipboard) return navigator.clipboard.writeText(text);
   const active = document.activeElement;
   const field = document.createElement("textarea");
   field.className = "offscreen";
@@ -31,10 +27,12 @@ async function copy(text: string, signal: AbortSignal) {
     (active?.closest('[role="dialog"]') ?? document.body).append(field);
     field.select();
     signal.throwIfAborted();
-    if (!document.execCommand("copy")) throw new Error("Clipboard access is blocked.");
+    const copied = document.execCommand("copy");
+    signal.throwIfAborted();
+    if (!copied) throw new Error("Clipboard access is blocked.");
   } finally {
     field.remove();
-    if (active instanceof HTMLElement) active.focus({ preventScroll: true });
+    if (!signal.aborted && active instanceof HTMLElement) active.focus({ preventScroll: true });
   }
 }
 
@@ -65,14 +63,15 @@ function useSecretState({ path, onClose }: SecretSource) {
     request.current = controller;
     setPending(action);
     try {
-      const credentials = secret ?? await reveal(path, signal);
+      const credentials = secret ?? await abortableConnectionStep(signal, () => reveal(path, signal));
       if (signal.aborted) return;
       if (action === "show") {
         setSecret(credentials);
         return;
       }
       try {
-        await copy(action === "password" ? credentials.password : credentials.url, signal);
+        const text = action === "password" ? credentials.password : credentials.url;
+        await abortableConnectionStep(signal, () => copy(text, signal));
       } catch {
         if (signal.aborted) return;
         setSecret(credentials);

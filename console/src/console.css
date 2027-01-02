@@ -238,18 +238,27 @@ body:has(> #root > .app-shell)::before,
 .connection-dialog dd code { display: inline-block; max-width: 100%; vertical-align: middle; white-space: normal; user-select: text; }
 .connection-dialog .wizard-row:has(.password-field) { padding-block: var(--spacing-2xs); }
 .password-field { display: flex; justify-content: flex-end; align-items: center; gap: var(--spacing-xs); }
+.password-field textarea { display: block; max-width: 100%; font: inherit; text-align: end; }
 .connection-dialog .btn-icon { flex: none; }
 .connection-url .wizard-copy-field { height: auto; padding: var(--spacing-sm) var(--spacing-xs) var(--spacing-sm) var(--spacing-md); }
-.connection-url [role="textbox"] {
-  flex: 1;
+.password-field code, .connection-dialog textarea[readonly], .connection-url [role="textbox"] {
   min-width: 0;
-  min-height: 2lh;
-  font-size: var(--type-size-label);
   font-variant-ligatures: none;
   cursor: text;
   user-select: text;
 }
-.connection-url [role="textbox"]:focus-visible { outline: 2px solid var(--color-focus); outline-offset: var(--spacing-2xs); }
+.connection-dialog textarea[readonly] {
+  field-sizing: content;
+  padding: 0;
+  border: 0;
+  resize: none;
+  background: transparent;
+  color: inherit;
+  line-height: inherit;
+  overflow-wrap: anywhere;
+}
+.connection-url .mono { flex: 1; min-height: 2lh; font-size: var(--type-size-label); }
+.connection-dialog :is(textarea[readonly], [role="textbox"]):focus-visible { outline: 2px solid var(--color-focus); outline-offset: var(--spacing-2xs); }
 .connection-dialog .wizard-foot-right { margin-inline-start: auto; }
 @media (max-width: 1100px) {
   body:has(.connection-dialog) .toast-region .toast-success:has(~ .toast-success) { display: none; }
@@ -268,7 +277,7 @@ body:has(> #root > .app-shell)::before,
   .connection-dialog .dialog-footer .btn { padding-inline: var(--spacing-sm); }
   .connection-dialog .dialog-footer > .btn { padding-inline-start: var(--spacing-xs); }
   .connection-url .wizard-copy-field { padding-inline-start: var(--spacing-sm); }
-  .connection-url [role="textbox"] { min-height: 3lh; }
+  .connection-url .mono { min-height: 3lh; }
   .password-field code { font-size: var(--type-size-label); }
 }
 

@@ -1,4 +1,4 @@
-import { Fragment, useRef, type ReactNode } from "react";
+import { Fragment, useRef, type KeyboardEvent, type ReactNode } from "react";
 import {
   Alert, AlertContent, AlertDescription, Button, Dialog, DialogBody, DialogContent, DialogDescription,
   DialogFooter, DialogHeader, DialogTitle, StatusBadge,
@@ -27,11 +27,18 @@ function CopyButton({ target }: { target: "password" | "url" }) {
   </Button>;
 }
 
+function selectOnTab(event: KeyboardEvent<HTMLTextAreaElement>) {
+  if (event.key === "Tab") event.currentTarget.select();
+}
+
 function Password() {
-  const { state: { secret } } = useConnectionSecret();
+  const { state: { secret, blocked } } = useConnectionSecret();
   return <Fact label="Password">
     <div className="password-field">
-      <code>{secret?.password ?? "••••••••••••"}</code>
+      <code>{blocked && secret
+        ? <textarea rows={1} readOnly aria-label="Password" autoComplete="off" spellCheck={false}
+            onKeyUp={selectOnTab} value={secret.password} />
+        : secret?.password ?? "••••••••••••"}</code>
       <CopyButton target="password" />
     </div>
   </Fact>;
@@ -43,11 +50,14 @@ function ConnectionURL({ mask }: { mask: string }) {
     <div className="connection-url">
       <span className="t-label">Connection URL</span>
       <div className="wizard-copy-field">
-        <div className="mono" role="textbox" tabIndex={0} aria-label="Connection URL" aria-readonly="true" aria-busy={pending === "show"}>
-          {pending === "show" ? "Loading…" : (secret?.url ?? mask).split(/(?=@)/).map((part, index) => (
-            <Fragment key={index}>{index > 0 ? <wbr /> : null}{part}</Fragment>
-          ))}
-        </div>
+        {blocked && secret
+          ? <textarea className="mono" rows={2} readOnly aria-label="Connection URL" autoComplete="off"
+              spellCheck={false} onKeyUp={selectOnTab} value={secret.url} />
+          : <div className="mono" role="textbox" tabIndex={0} aria-label="Connection URL" aria-readonly="true" aria-busy={pending === "show"}>
+            {pending === "show" ? "Loading…" : (secret?.url ?? mask).split(/(?=@)/).map((part, index) => (
+              <Fragment key={index}>{index > 0 ? <wbr /> : null}{part}</Fragment>
+            ))}
+          </div>}
         <CopyButton target="url" />
       </div>
     </div>
@@ -75,7 +85,13 @@ function View({ connection, apps, loopbackPort }: Details) {
 
   return <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
     <DialogContent className="connection-dialog" onOpenAutoFocus={(event) => { event.preventDefault(); title.current?.focus(); }}
-      onKeyDownCapture={(event) => { if (event.key === "Escape") close(); }}>
+      onEscapeKeyDown={(event) => event.preventDefault()}
+      onKeyDownCapture={(event) => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+      }}>
       <DialogHeader>
         <DialogTitle ref={title} tabIndex={-1}>View connection</DialogTitle>
         <DialogDescription className="mono">{connectionName(connection, apps)}</DialogDescription>
@@ -104,7 +120,8 @@ function View({ connection, apps, loopbackPort }: Details) {
         </Button>}
         <div className="wizard-foot-right">
           <Button size="sm" onClick={close}>Close</Button>
-          {failed ? null : <Button size="sm" variant="primary" disabled={!ready} aria-disabled={disabled} onClick={() => void run("finish")}>
+          {failed ? null : <Button size="sm" variant="primary" disabled={!ready} aria-disabled={disabled}
+            aria-busy={pending === "finish"} onClick={() => void run("finish")}>
             <Icon name="copy" />{pending === "finish" ? "Copying…" : "Copy & close"}
           </Button>}
         </div>

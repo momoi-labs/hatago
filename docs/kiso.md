@@ -214,8 +214,13 @@ Other components above live in `console/src/components/`.
   left of the footer shows or hides the password and URL together. Copy
   works while masked and leaves both values hidden. Copy & close copies the
   URL. If the clipboard is blocked, keep the dialog open and show both values
-  for manual selection. Close and Escape cancel pending work. Never store
-  revealed credentials in the query cache.
+  in read-only fields so the Operator can select and copy either value with
+  the keyboard. Never store revealed credentials in the query cache.
+- Close and Escape abort a pending `POST .../reveal` before copying starts.
+  Once the console calls `navigator.clipboard.writeText`, it can stop waiting
+  for permission, but it cannot cancel the browser's write. The browser may
+  still update the clipboard after the dialog closes. A late result must
+  never show a toast, reveal credentials or close another dialog.
 - Needs attention is a `Card` that shows only while a workload has failed.
   Each row has the failed `StatusBadge`, the name and kind, the real error,
   and one button that opens the workload.

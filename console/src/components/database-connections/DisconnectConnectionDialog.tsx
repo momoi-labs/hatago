@@ -22,6 +22,7 @@ export function DisconnectConnectionDialog({ connection, connections, apps, loop
   async function disconnect(event: FormEvent) {
     event.preventDefault();
     if (busy) return;
+    setRejected(false);
     if (await onDisconnect()) onClose();
     else setRejected(true);
   }
@@ -35,7 +36,7 @@ export function DisconnectConnectionDialog({ connection, connections, apps, loop
           {rejected && failure ? <Failure failure={failure} /> : null}
         </DialogBody>
         <DialogFooter>
-          <Button size="sm" disabled={busy} onClick={onClose}>Cancel</Button>
+          <Button size="sm" type="button" disabled={busy} onClick={onClose}>Cancel</Button>
           <Button size="sm" type="submit" variant="destructive" disabled={busy}>{busy ? "Disconnecting…" : "Disconnect"}</Button>
         </DialogFooter>
       </form>

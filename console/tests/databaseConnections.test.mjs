@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { getEventListeners } from "node:events";
 import { test } from "node:test";
 import { defaultDatabaseName, validDatabaseName } from "../src/lib/databaseName.ts";
-import { closesLoopback, connectionName, connectionOperationLabel, connectionPassword, connectionRequest, consumerErrors, consumerType, databaseUsage, importConsumerName, importDestinationLabel, maskedConnectionUrl, opensLoopback, validHostClientName } from "../src/lib/databaseConnections.ts";
+import { abortableConnectionStep, closesLoopback, connectionName, connectionOperationLabel, connectionPassword, connectionRequest, consumerErrors, consumerType, databaseUsage, importConsumerName, importDestinationLabel, maskedConnectionUrl, opensLoopback, validHostClientName } from "../src/lib/databaseConnections.ts";
 
 const apps = [
   { id: "web", name: "mochi-cut", runtime: { kind: "container" } },
@@ -94,6 +95,47 @@ test("password copy decodes the URL password exactly once", () => {
   }
   assert.throws(() => connectionPassword("not a URL"), TypeError);
   assert.throws(() => connectionPassword("postgresql://role:%zz@localhost/db"), URIError);
+});
+
+test("cancelling a pending reveal settles before the response and prevents a clipboard write", async () => {
+  const controller = new AbortController();
+  const { signal } = controller;
+  const reveal = Promise.withResolvers();
+  const writes = [];
+  const copying = abortableConnectionStep(signal, () => reveal.promise)
+    .then((url) => writes.push(url));
+  controller.abort();
+  await assert.rejects(copying, { name: "AbortError" });
+  assert.equal(getEventListeners(signal, "abort").length, 0);
+  reveal.resolve("late response");
+  await assert.rejects(abortableConnectionStep(signal, async () => writes.push("retry")), { name: "AbortError" });
+  assert.deepEqual(writes, []);
+});
+
+test("cancelling a pending clipboard prompt settles before a late success or denial", async () => {
+  for (const outcome of ["resolve", "reject"]) {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const write = Promise.withResolvers();
+    const copying = abortableConnectionStep(signal, () => write.promise);
+    assert.equal(getEventListeners(signal, "abort").length, 1);
+    controller.abort();
+    await assert.rejects(copying, { name: "AbortError" });
+    assert.equal(getEventListeners(signal, "abort").length, 0);
+    write[outcome]();
+  }
+});
+
+test("a connection step checks cancellation after completion and releases its listener on every exit", async () => {
+  const controller = new AbortController();
+  const { signal } = controller;
+  assert.equal(await abortableConnectionStep(signal, async () => "ready"), "ready");
+  assert.equal(getEventListeners(signal, "abort").length, 0);
+  await assert.rejects(abortableConnectionStep(signal, async () => { throw new Error("denied"); }), /denied/);
+  assert.equal(getEventListeners(signal, "abort").length, 0);
+  const completed = abortableConnectionStep(signal, async () => "ready");
+  controller.abort();
+  await assert.rejects(completed, { name: "AbortError" });
 });
 
 const draft = {

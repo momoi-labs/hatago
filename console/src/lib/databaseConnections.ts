@@ -68,6 +68,22 @@ export function connectionPassword(url: string): string {
   return decodeURIComponent(new URL(url).password);
 }
 
+export async function abortableConnectionStep<T>(signal: AbortSignal, start: () => Promise<T>): Promise<T> {
+  signal.throwIfAborted();
+  let abort!: () => void;
+  const cancelled = new Promise<never>((_, reject) => {
+    abort = () => reject(signal.reason);
+  });
+  signal.addEventListener("abort", abort, { once: true });
+  try {
+    const result = await Promise.race([start(), cancelled]);
+    signal.throwIfAborted();
+    return result;
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
+}
+
 export type ConnectionDraft = {
   kind: DatabaseConnection["kind"];
   applicationId: string;

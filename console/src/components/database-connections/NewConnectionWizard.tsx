@@ -95,6 +95,7 @@ function ConnectionForm({ serverId, failure, onOperation, onClose }: ConnectProp
       goTo(2);
       return;
     }
+    setRejected(false);
     const { path, body } = connectionRequest(serverId, draft, newName);
     if (await onOperation(path, "POST", body)) onClose();
     else setRejected(true);
