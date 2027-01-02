@@ -1,8 +1,60 @@
-use clap::Subcommand;
+use std::time::Duration;
+
+use clap::{Args, Subcommand};
 use reqwest::Method;
 use serde_json::{Value, json};
 
 use super::{Api, segment, str};
+
+#[derive(Args)]
+pub struct ConnectionArgs {
+    #[arg(
+        long,
+        required_unless_present = "host_client",
+        conflicts_with = "host_client",
+        help = "The Application that connects"
+    )]
+    app: Option<String>,
+    #[arg(
+        long,
+        value_name = "CLIENT",
+        conflicts_with_all = ["app", "variable"],
+        help = "A service on this Host outside Hatago"
+    )]
+    host_client: Option<String>,
+    #[arg(
+        long,
+        value_name = "VAR",
+        help = "Application Variable for the URL (default: DATABASE_URL)"
+    )]
+    variable: Option<String>,
+}
+
+enum Client {
+    Application {
+        name: String,
+        id: String,
+        variable: String,
+    },
+    Host(String),
+}
+
+impl ConnectionArgs {
+    async fn resolve(self, api: &Api) -> anyhow::Result<Client> {
+        if let Some(name) = self.host_client {
+            return Ok(Client::Host(name));
+        }
+        let name = self
+            .app
+            .ok_or_else(|| anyhow::anyhow!("Choose --app or --host-client"))?;
+        let app = api.application(&name).await?;
+        Ok(Client::Application {
+            name,
+            id: str(&app, "id").to_owned(),
+            variable: self.variable.unwrap_or_else(|| "DATABASE_URL".into()),
+        })
+    }
+}
 
 #[derive(Subcommand)]
 pub enum DbCommand {
@@ -42,44 +94,32 @@ pub enum DbCommand {
         #[arg(long)]
         force: bool,
     },
-    /// Give an Application a login and a Variable with the connection URL
+    #[command(about = "Give an Application or Host client a database login")]
     Connect {
         /// Database name
         name: String,
-        /// The Application that connects
-        #[arg(long)]
-        app: String,
-        /// The Variable that receives the URL (default: DATABASE_URL)
-        #[arg(long, default_value = "DATABASE_URL")]
-        variable: String,
+        #[command(flatten)]
+        client: ConnectionArgs,
         /// Name the new database the connection gets (default: generated)
-        #[arg(long, conflicts_with = "existing")]
+        #[arg(long, value_name = "DB", conflicts_with = "existing")]
         database: Option<String>,
         /// Use a database already on this server instead of a new one
-        #[arg(long)]
+        #[arg(long, value_name = "DB")]
         existing: Option<String>,
     },
-    /// Revoke an Application's connection
+    #[command(about = "Revoke an Application or Host client connection")]
     Disconnect {
         /// Database name
         name: String,
-        /// The connected Application
-        #[arg(long)]
-        app: String,
-        /// The connection's Variable (default: DATABASE_URL)
-        #[arg(long, default_value = "DATABASE_URL")]
-        variable: String,
+        #[command(flatten)]
+        client: ConnectionArgs,
     },
     /// Print a ready connection's URL, password included
     Url {
         /// Database name
         name: String,
-        /// The connected Application
-        #[arg(long)]
-        app: String,
-        /// The connection's Variable (default: DATABASE_URL)
-        #[arg(long, default_value = "DATABASE_URL")]
-        variable: String,
+        #[command(flatten)]
+        client: ConnectionArgs,
     },
     /// Back up a server, restore it to a point in time, and verify its backups
     Backup {
@@ -127,6 +167,9 @@ pub async fn run(command: DbCommand) -> anyhow::Result<()> {
                 str(&detail, "readiness")
             );
             println!("Volume:     {}", str(&detail, "volume"));
+            if let Some(port) = detail["loopback_port"].as_u64() {
+                println!("Loopback:   127.0.0.1:{port}");
+            }
             let connections: Vec<_> = detail["connections"]
                 .as_array()
                 .into_iter()
@@ -140,20 +183,26 @@ pub async fn run(command: DbCommand) -> anyhow::Result<()> {
             println!();
             println!(
                 "{:<24} {:<20} {:<24} STATUS",
-                "APPLICATION", "VARIABLE", "DATABASE"
+                "CONSUMER", "TARGET", "DATABASE"
             );
             for connection in connections {
-                let consumer = str(connection, "consumer_application_id");
-                let consumer = apps
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .find(|app| app["id"].as_str() == Some(consumer))
-                    .map_or(consumer, |app| str(app, "name"));
+                let (consumer, target) = match connection["host_client"].as_str() {
+                    Some(name) => (name, "host client"),
+                    None => {
+                        let id = str(connection, "consumer_application_id");
+                        let app = apps
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .find(|app| app["id"].as_str() == Some(id))
+                            .map_or(id, |app| str(app, "name"));
+                        (app, str(connection, "variable"))
+                    }
+                };
                 println!(
                     "{:<24} {:<20} {:<24} {}",
                     consumer,
-                    str(connection, "variable"),
+                    target,
                     str(connection, "database"),
                     str(connection, "status")
                 );
@@ -218,17 +267,21 @@ pub async fn run(command: DbCommand) -> anyhow::Result<()> {
         }
         DbCommand::Connect {
             name,
-            app,
-            variable,
+            client,
             database,
             existing,
         } => {
             let id = database_id(&api, &name).await?;
-            let consumer = api.application(&app).await?;
-            let mut body = json!({
-                "consumer_application_id": str(&consumer, "id"),
-                "variable": variable,
-            });
+            let client = client.resolve(&api).await?;
+            let (route, mut body) = match &client {
+                Client::Application { id, variable, .. } => (
+                    "connections",
+                    json!({
+                        "consumer_application_id": id, "variable": variable
+                    }),
+                ),
+                Client::Host(name) => ("host-connections", json!({"name": name})),
+            };
             if let Some(database) = database {
                 body["database"] = json!({"new": database});
             } else if let Some(existing) = existing {
@@ -237,23 +290,36 @@ pub async fn run(command: DbCommand) -> anyhow::Result<()> {
             let accepted = api
                 .send(
                     Method::POST,
-                    &format!("/databases/{}/connections", segment(&id)),
+                    &format!("/databases/{}/{route}", segment(&id)),
                     Some(body),
                     "Connect failed",
                 )
                 .await?;
-            println!("Connecting {app} to {name}…");
+            if let Client::Application { name: app, .. } = &client {
+                println!("Connecting {app} to {name}…");
+            }
             super::wait_for_task(&api, &accepted, "Connect failed").await?;
-            settle(&api, &id, str(&accepted, "connection_id"), "ready", None).await?;
-            println!("Connected '{app}' to '{name}' through {variable}");
+            let detail = settle(&api, &id, str(&accepted, "connection_id"), "ready", None).await?;
+            match client {
+                Client::Application {
+                    name: app,
+                    variable,
+                    ..
+                } => println!("Connected '{app}' to '{name}' through {variable}"),
+                Client::Host(client) => {
+                    let port = detail["loopback_port"].as_u64().ok_or_else(|| {
+                        anyhow::anyhow!("Loopback database endpoint is not ready")
+                    })?;
+                    println!("Connected host client '{client}' to '{name}' on 127.0.0.1:{port}");
+                    println!(
+                        "Run 'hatago db url {name} --host-client {client}' to reveal the connection URL."
+                    );
+                }
+            }
         }
-        DbCommand::Disconnect {
-            name,
-            app,
-            variable,
-        } => {
-            let (id, connection, earlier_task) =
-                connection_id(&api, &name, &app, &variable).await?;
+        DbCommand::Disconnect { name, client } => {
+            let client = client.resolve(&api).await?;
+            let (id, connection, earlier_task) = connection_id(&api, &name, &client).await?;
             let accepted = api
                 .send(
                     Method::DELETE,
@@ -268,14 +334,18 @@ pub async fn run(command: DbCommand) -> anyhow::Result<()> {
                 .await?;
             super::wait_for_task(&api, &accepted, "Disconnect failed").await?;
             settle(&api, &id, &connection, "revoked", earlier_task.as_deref()).await?;
-            println!("Disconnected '{app}' from '{name}'");
+            match client {
+                Client::Application { name: app, .. } => {
+                    println!("Disconnected '{app}' from '{name}'")
+                }
+                Client::Host(client) => {
+                    println!("Disconnected host client '{client}' from '{name}'")
+                }
+            }
         }
-        DbCommand::Url {
-            name,
-            app,
-            variable,
-        } => {
-            let (id, connection, _) = connection_id(&api, &name, &app, &variable).await?;
+        DbCommand::Url { name, client } => {
+            let client = client.resolve(&api).await?;
+            let (id, connection, _) = connection_id(&api, &name, &client).await?;
             let revealed = api
                 .send(
                     Method::POST,
@@ -322,85 +392,87 @@ pub(super) async fn database_id(api: &Api, name: &str) -> anyhow::Result<String>
     Ok(str(&app, "id").to_owned())
 }
 
-/// Waits for a connection to reach `goal`. The connection's own task hands
-/// the consumer's Variable to a separate Application task, so the task
-/// finishing does not mean the connection is ready or revoked yet.
 async fn settle(
     api: &Api,
     id: &str,
     connection: &str,
     goal: &str,
     earlier_task: Option<&str>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Value> {
     let path = format!("/databases/{}", segment(id));
+    let started = tokio::time::Instant::now();
     loop {
         let detail = api.get(&path, "Show failed").await?;
-        let connection = detail["connections"]
+        let current = detail["connections"]
             .as_array()
             .into_iter()
             .flatten()
             .find(|c| c["id"].as_str() == Some(connection))
-            .cloned()
-            .unwrap_or(Value::Null);
-        let status = str(&connection, "status");
+            .ok_or_else(|| anyhow::anyhow!("Connection not found"))?;
+        let status = str(current, "status");
         if status == goal {
-            return Ok(());
+            return Ok(detail);
         }
-        // The Variable task a connection hands its work to can fail and
-        // leave the connection where it was; its event says why. The task
-        // the connection names at first may be an earlier one, from the
-        // connect a disconnect undoes, so that one does not count.
-        if let Some(task) = connection["task_id"].as_str()
-            && earlier_task != Some(task)
-        {
+        let child_task = current["task_id"]
+            .as_str()
+            .filter(|&task| Some(task) != earlier_task);
+        if let Some(task) = child_task {
             super::task_outcome(api, task, "Applying the connection Variable failed").await?;
         }
-        // Another client can revoke the connection while it is made.
         anyhow::ensure!(
             goal != "ready" || !matches!(status, "revoking" | "revoked"),
             "the connection was revoked before it became ready"
         );
         anyhow::ensure!(
             status != "failed",
-            "the connection failed; 'hatago db show' and the console's Events say why"
+            "the connection failed. Check 'hatago db show' and the console's Events"
         );
-        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        anyhow::ensure!(
+            child_task.is_some() || started.elapsed() < Duration::from_secs(300),
+            "Timed out waiting for the connection to become {goal}"
+        );
+        tokio::time::sleep(Duration::from_secs(1)).await;
     }
 }
 
-/// The database's id, and the id and current task of its live connection for
-/// this Application and Variable.
 async fn connection_id(
     api: &Api,
     name: &str,
-    app: &str,
-    variable: &str,
+    client: &Client,
 ) -> anyhow::Result<(String, String, Option<String>)> {
     let id = database_id(api, name).await?;
-    let consumer = api.application(app).await?;
     let detail = api
         .get(&format!("/databases/{}", segment(&id)), "Show failed")
         .await?;
-    let connection = find_connection(&detail, str(&consumer, "id"), variable).ok_or_else(|| {
-        anyhow::anyhow!("'{app}' has no connection to '{name}' through {variable}")
+    let connection = find_connection(&detail, client).ok_or_else(|| match client {
+        Client::Application {
+            name: app,
+            variable,
+            ..
+        } => anyhow::anyhow!("'{app}' has no connection to '{name}' through {variable}"),
+        Client::Host(client) => {
+            anyhow::anyhow!("Host client '{client}' has no connection to '{name}'")
+        }
     })?;
     Ok((
         id,
-        str(&connection, "id").to_owned(),
+        str(connection, "id").to_owned(),
         connection["task_id"].as_str().map(str::to_owned),
     ))
 }
 
-fn find_connection(detail: &Value, consumer: &str, variable: &str) -> Option<Value> {
-    detail["connections"]
-        .as_array()?
-        .iter()
-        .find(|c| {
-            c["consumer_application_id"].as_str() == Some(consumer)
-                && c["variable"].as_str() == Some(variable)
-                && c["status"].as_str() != Some("revoked")
-        })
-        .cloned()
+fn find_connection<'a>(detail: &'a Value, client: &Client) -> Option<&'a Value> {
+    detail["connections"].as_array()?.iter().find(|c| {
+        c["status"] != "revoked"
+            && match client {
+                Client::Application { id, variable, .. } => {
+                    c["host_client"].is_null()
+                        && c["consumer_application_id"] == *id
+                        && c["variable"] == *variable
+                }
+                Client::Host(name) => c["host_client"] == *name,
+            }
+    })
 }
 
 #[cfg(test)]
@@ -408,16 +480,67 @@ mod tests {
     use super::*;
 
     #[test]
+    fn connection_commands_require_one_client_and_only_apps_take_variables() {
+        use clap::Parser;
+        for command in ["connect", "disconnect", "url"] {
+            let parse = |args: &[&str]| {
+                crate::Cli::try_parse_from(
+                    ["hatago", "db", command, "main"]
+                        .into_iter()
+                        .chain(args.iter().copied()),
+                )
+            };
+            assert!(parse(&["--host-client", "controller"]).is_ok());
+            assert!(parse(&["--app", "blog"]).is_ok());
+            assert!(parse(&["--app", "blog", "--variable", "CUSTOM_URL"]).is_ok());
+            assert!(parse(&[]).is_err());
+            assert!(parse(&["--host-client", "a", "--app", "b"]).is_err());
+            assert!(parse(&["--host-client", "a", "--variable", "URL"]).is_err());
+            assert!(parse(&["--host-client", "a", "--port", "5544"]).is_err());
+            if command == "connect" {
+                assert!(parse(&["--host-client", "a", "--database", "data"]).is_ok());
+                assert!(parse(&["--host-client", "a", "--existing", "data"]).is_ok());
+                assert!(
+                    parse(&[
+                        "--host-client",
+                        "a",
+                        "--existing",
+                        "data",
+                        "--database",
+                        "data"
+                    ])
+                    .is_err()
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_revoked_connection_is_not_the_one_found() {
         let detail = json!({"connections": [
             {"id": "old", "consumer_application_id": "a1", "variable": "DATABASE_URL", "status": "revoked"},
             {"id": "new", "consumer_application_id": "a1", "variable": "DATABASE_URL", "status": "ready"},
             {"id": "other", "consumer_application_id": "a2", "variable": "DATABASE_URL", "status": "ready"},
+            {"id": "old_host", "host_client": "worker", "status": "revoked"},
+            {"id": "host", "host_client": "worker", "status": "failed"},
         ]});
+        let app = |variable: &str| Client::Application {
+            name: "worker".into(),
+            id: "a1".into(),
+            variable: variable.into(),
+        };
         assert_eq!(
-            find_connection(&detail, "a1", "DATABASE_URL").map(|c| c["id"].clone()),
+            find_connection(&detail, &app("DATABASE_URL")).map(|c| c["id"].clone()),
             Some(json!("new"))
         );
-        assert_eq!(find_connection(&detail, "a1", "OTHER_URL"), None);
+        assert_eq!(find_connection(&detail, &app("OTHER_URL")), None);
+        assert_eq!(
+            find_connection(&detail, &Client::Host("worker".into())).unwrap()["id"],
+            "host"
+        );
+        assert_eq!(
+            find_connection(&detail, &Client::Host("missing".into())),
+            None
+        );
     }
 }

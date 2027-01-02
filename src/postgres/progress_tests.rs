@@ -589,6 +589,7 @@ async fn a_finished_import_records_its_object_count() {
             database_application_id: "provider".into(),
             connection_id: connection.id,
             consumer_application_id: "consumer".into(),
+            host_client: None,
             file_name: "a.dump".into(),
             file_bytes: 1,
             created_at: "2026-10-16T10:00:00Z".into(),
@@ -1030,7 +1031,7 @@ async fn all_or_nothing_is_on_unless_the_import_turns_it_off() {
 }
 
 /// Sends `body` as JSON to `uri`; answers the status and the JSON reply.
-async fn call(
+pub(super) async fn call(
     router: &axum::Router,
     method: &str,
     uri: &str,
@@ -1057,7 +1058,7 @@ async fn call(
     )
 }
 
-fn sql_sent(docker: &test_runtime::PausedRemoval) -> Vec<String> {
+pub(super) fn sql_sent(docker: &test_runtime::PausedRemoval) -> Vec<String> {
     docker
         .requests
         .lock()
@@ -1072,7 +1073,7 @@ fn sql_sent(docker: &test_runtime::PausedRemoval) -> Vec<String> {
 
 /// Connects `consumer` with `database` and waits for its connection Task and
 /// the Variable Task it queues; answers the connection.
-async fn connect(
+pub(super) async fn connect(
     router: &axum::Router,
     state: &AppState<FakeStateStore>,
     consumer: &str,
@@ -1251,7 +1252,7 @@ async fn applications_connect_to_a_named_database_and_share_an_existing_one() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         listed,
-        serde_json::json!([{"name": "mochi_cut", "standalone": false, "consumers": ["other"]}])
+        serde_json::json!([{"name": "mochi_cut", "standalone": false, "consumers": ["other"], "host_clients": []}])
     );
 }
 
@@ -1371,6 +1372,14 @@ fn connections_recorded_before_the_choice_own_their_database() {
     }))
     .unwrap();
     assert_eq!(old.owner, None);
+    assert_eq!(old.application_id(), Some("consumer"));
+    assert!(!old.uses_loopback());
+    assert!(
+        serde_json::to_value(old)
+            .unwrap()
+            .get("host_client")
+            .is_none()
+    );
 }
 
 #[tokio::test]

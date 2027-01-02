@@ -210,6 +210,77 @@ body:has(> #root > .app-shell)::before,
 .wizard-copy-btn:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 .wizard-copy-btn.is-copied { color: var(--color-success); }
 
+.wizard-steps, .wizard-step-names, .connection-url { display: grid; gap: var(--spacing-xs); }
+.wizard-step-names [aria-current] { color: var(--color-foreground); font-weight: var(--type-weight-semibold); }
+.wizard-dialog .select { height: auto; min-height: var(--size-control-md); padding-block: var(--spacing-xs); line-height: var(--type-line-height-snug); overflow-wrap: anywhere; }
+.wizard-options { max-width: var(--radix-select-content-available-width); }
+.wizard-options .menu-item { height: auto; min-height: var(--size-control-sm); padding-block: var(--spacing-xs); overflow-wrap: anywhere; }
+@media (pointer: coarse) {
+  .wizard-dialog .select, .wizard-options .menu-item { min-height: var(--size-touch-min); }
+}
+:is(.wizard-dialog, .connection-dialog) [data-slot="dialog-title"][tabindex="-1"]:focus { outline: none; }
+.wizard-back { margin-inline-end: auto; }
+:is(.wizard-dialog, .connection-dialog) .dialog-header {
+  gap: var(--spacing-md);
+  padding-block-end: var(--spacing-md);
+  border-block-end: 1px solid var(--color-border);
+}
+:is(.wizard-dialog, .connection-dialog) .dialog-body { grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; }
+:is(.wizard-dialog, .connection-dialog) .dialog-body > * { min-width: 0; }
+.consumer-summary { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--spacing-sm); }
+.consumer-summary .badge { justify-self: start; max-width: 100%; white-space: normal; overflow-wrap: anywhere; height: auto; min-height: var(--spacing-xl); }
+.connections-table td, .connection-dialog, .disconnect-dialog { overflow-wrap: anywhere; }
+.connection-dialog .dialog-header { gap: var(--spacing-2xs); }
+.connection-dialog .dialog-header + .dialog-body { padding-block-start: var(--spacing-lg); }
+.connection-dialog :is(dl, dd) { margin: 0; }
+.connection-dialog .wizard-row { grid-template-columns: auto minmax(0, 1fr); }
+.connection-dialog dd { text-align: end; }
+.connection-dialog dd code { display: inline-block; max-width: 100%; vertical-align: middle; white-space: normal; user-select: text; }
+.connection-dialog .wizard-row:has(.password-field) { padding-block: var(--spacing-2xs); }
+.password-field { display: flex; justify-content: flex-end; align-items: center; gap: var(--spacing-xs); }
+.password-field textarea { display: block; max-width: 100%; font: inherit; text-align: end; }
+.connection-dialog .btn-icon { flex: none; }
+.connection-url .wizard-copy-field { height: auto; padding: var(--spacing-sm) var(--spacing-xs) var(--spacing-sm) var(--spacing-md); }
+.password-field code, .connection-dialog textarea[readonly], .connection-url [role="textbox"] {
+  min-width: 0;
+  font-variant-ligatures: none;
+  cursor: text;
+  user-select: text;
+}
+.connection-dialog textarea[readonly] {
+  field-sizing: content;
+  padding: 0;
+  border: 0;
+  resize: none;
+  background: transparent;
+  color: inherit;
+  line-height: inherit;
+  overflow-wrap: anywhere;
+}
+.connection-url .mono { flex: 1; min-height: 2lh; font-size: var(--type-size-label); }
+.connection-dialog :is(textarea[readonly], [role="textbox"]):focus-visible { outline: 2px solid var(--color-focus); outline-offset: var(--spacing-2xs); }
+.connection-dialog .wizard-foot-right { margin-inline-start: auto; }
+@media (max-width: 1100px) {
+  body:has(.connection-dialog) .toast-region .toast-success:has(~ .toast-success) { display: none; }
+}
+@media (max-height: 760px) {
+  body:has(.connection-dialog) .toast-region { inset-block: var(--spacing-sm) auto; }
+}
+@media (max-width: 600px) {
+  .kiso-react-dialog:is(.wizard-dialog, .connection-dialog) { width: min(32rem, calc(100vw - 2 * var(--spacing-sm))); }
+  :is(.wizard-dialog, .connection-dialog) :is(.dialog-header, .dialog-body, .dialog-footer) { padding-inline: var(--spacing-md); }
+  :is(.wizard-dialog, .connection-dialog) .dialog-footer { padding-block: var(--spacing-sm); }
+  .wizard-dialog .wizard-title-row { gap: var(--spacing-xs); }
+  .wizard-dialog .wizard-counter { font-size: var(--type-size-metadata); }
+  .connection-dialog .wizard-row { gap: var(--spacing-sm); padding-inline: var(--spacing-sm); }
+  .connection-dialog .wizard-group > .wizard-row + .wizard-row { background-position: var(--spacing-sm) 0; background-size: calc(100% - 2 * var(--spacing-sm)) 1px; }
+  .connection-dialog .dialog-footer .btn { padding-inline: var(--spacing-sm); }
+  .connection-dialog .dialog-footer > .btn { padding-inline-start: var(--spacing-xs); }
+  .connection-url .wizard-copy-field { padding-inline-start: var(--spacing-sm); }
+  .connection-url .mono { min-height: 3lh; }
+  .password-field code { font-size: var(--type-size-label); }
+}
+
 .wizard-tile-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--spacing-sm); }
 .wizard-choice-tile {
   display: flex;

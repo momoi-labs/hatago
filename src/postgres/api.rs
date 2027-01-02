@@ -16,6 +16,7 @@ pub(crate) fn router<S: StateStore>() -> Router<AppState<S>> {
         .route("/databases/{id}", get(detail::<S>).delete(remove::<S>))
         .route("/databases/{id}/redeploy", post(redeploy::<S>))
         .route("/databases/{id}/connections", post(connect::<S>))
+        .route("/databases/{id}/host-connections", post(connect_host::<S>))
         .route(
             "/databases/{id}/connections/{connection}",
             axum::routing::delete(disconnect::<S>),
@@ -57,9 +58,33 @@ pub(super) enum Destination {
 
 /// What an accepted import records about where it goes.
 pub(super) struct Checked {
-    pub connection_id: String,
-    pub consumer_application_id: String,
-    pub database: String,
+    connection_id: String,
+    consumer_application_id: String,
+    host_client: Option<String>,
+    database: String,
+}
+
+impl Checked {
+    pub(super) fn into_import(
+        self,
+        provider: &str,
+        task_id: &str,
+        file_name: String,
+        file_bytes: u64,
+    ) -> Import {
+        Import {
+            task_id: task_id.into(),
+            database_application_id: provider.into(),
+            connection_id: self.connection_id,
+            consumer_application_id: self.consumer_application_id,
+            host_client: self.host_client,
+            file_name,
+            file_bytes,
+            created_at: audit::timestamp(),
+            imported_objects: None,
+            database: Some(self.database),
+        }
+    }
 }
 
 impl Destination {
@@ -79,6 +104,7 @@ impl Destination {
                 Ok(Checked {
                     connection_id: c.id,
                     consumer_application_id: c.consumer_application_id,
+                    host_client: c.host_client,
                     database: c.database,
                 })
             }
@@ -87,6 +113,7 @@ impl Destination {
                 Ok(Checked {
                     connection_id: String::new(),
                     consumer_application_id: String::new(),
+                    host_client: None,
                     database: name.clone(),
                 })
             }
@@ -136,7 +163,7 @@ async fn standalone_free(store: &impl StateStore, provider: &str, name: &str) ->
     }
     if database_in_use(store, provider, name).await? {
         return Err(Error::Conflict(format!(
-            "{name} is a connection's database. Import into it through a connected Application"
+            "{name} is a connection's database. Import into it through a ready connection"
         )));
     }
     Ok(())
@@ -189,6 +216,7 @@ struct DatabaseView {
     standalone: bool,
     /// The Applications connected to it now.
     consumers: Vec<String>,
+    host_clients: Vec<String>,
 }
 
 /// The consumer databases on this server the Platform made, live from
@@ -220,20 +248,24 @@ async fn consumer_databases<S: StateStore>(
             if !roles.contains(owner) {
                 continue;
             }
+            let active = connections.iter().filter(|c| {
+                c.database_application_id == id
+                    && c.database == name
+                    && !matches!(c.status.as_str(), "revoked" | "failed")
+            });
             views.push(DatabaseView {
                 name: name.into(),
                 standalone: STANDALONE
                     .get(&state.store, &standalone_key(&id, name))
                     .await?
                     .is_some_and(|d| d.made),
-                consumers: connections
-                    .iter()
-                    .filter(|c| {
-                        c.database_application_id == id
-                            && c.database == name
-                            && !matches!(c.status.as_str(), "revoked" | "failed")
-                    })
-                    .map(|c| c.consumer_application_id.clone())
+                consumers: active.clone()
+                    .filter_map(Connection::application_id)
+                    .map(str::to_owned)
+                    .collect(),
+                host_clients: active
+                    .filter_map(Connection::host_client_name)
+                    .map(str::to_owned)
                     .collect(),
             });
         }
@@ -416,17 +448,12 @@ async fn import_path_into<S: StateStore>(
         let task_id = format!("event-{:032x}", rand::random::<u128>());
         remember_import(
             &state.store,
-            &Import {
-                task_id: task_id.clone(),
-                database_application_id: app.id.clone(),
-                connection_id: checked.connection_id,
-                consumer_application_id: checked.consumer_application_id,
-                file_name: request.path.display().to_string(),
-                file_bytes: size_of(&request.path),
-                created_at: audit::timestamp(),
-                imported_objects: None,
-                database: Some(checked.database),
-            },
+            &checked.into_import(
+                &app.id,
+                &task_id,
+                request.path.display().to_string(),
+                size_of(&request.path),
+            ),
         )
         .await?;
         let queued = audit::EVENT_ID
@@ -551,11 +578,15 @@ async fn imports<S: StateStore>(
         imports.sort_by(|a, b| b.created_at.cmp(&a.created_at));
         let mut views = Vec::with_capacity(imports.len());
         for import in imports {
-            let consumer_name = state
-                .store
-                .get_application(&import.consumer_application_id)
-                .await?
-                .map(|app| app.name);
+            let consumer_name = if import.consumer_application_id.is_empty() {
+                import.host_client
+            } else {
+                state
+                    .store
+                    .get_application(&import.consumer_application_id)
+                    .await?
+                    .map(|app| app.name)
+            };
             let task = state
                 .store
                 .get_audit_event(&import.task_id)
@@ -707,6 +738,9 @@ async fn create<S: StateStore>(
 
 #[derive(Serialize)]
 struct ConnectionView {
+    kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    host_client: Option<String>,
     id: String,
     consumer_application_id: String,
     variable: String,
@@ -719,6 +753,12 @@ struct ConnectionView {
 impl From<Connection> for ConnectionView {
     fn from(c: Connection) -> Self {
         Self {
+            kind: if c.is_host_client() {
+                "host_client"
+            } else {
+                "application"
+            },
+            host_client: c.host_client,
             id: c.id,
             consumer_application_id: c.consumer_application_id,
             variable: c.variable,
@@ -737,12 +777,40 @@ async fn detail<S: StateStore>(
 ) -> Response {
     let result = async {
         let (definition, app) = database(&state.store, &id).await?;
-        let connections: Vec<_> = CONNECTIONS.list(&state.store).await?.into_iter().filter(|c| c.database_application_id == id).map(ConnectionView::from).collect();
-        let readiness = state.docker.container_state(&container(&id)).await.ok().flatten().and_then(|s| s.health).unwrap_or_else(|| "unknown".into());
-        let volume_bytes = state.volume_sizes.of(&state.docker, &definition.volume).await;
+        let connections: Vec<_> = CONNECTIONS
+            .list(&state.store)
+            .await?
+            .into_iter()
+            .filter(|c| c.database_application_id == id)
+            .map(ConnectionView::from)
+            .collect();
+        let readiness = state
+            .docker
+            .container_state(&container(&id))
+            .await
+            .ok()
+            .flatten()
+            .and_then(|s| s.health)
+            .unwrap_or_else(|| "unknown".into());
+        let volume_bytes = state
+            .volume_sizes
+            .of(&state.docker, &definition.volume)
+            .await;
         let image_outdated = super::backups::image_outdated(&state, &definition, &app.image).await;
-        Ok(Json(serde_json::json!({"application_id": id, "major": definition.major, "volume": definition.volume, "volume_bytes": volume_bytes, "readiness": readiness, "status": app.status, "connections": connections, "image_outdated": image_outdated, "backup_egress": super::backup_egress(&state.store, &id).await?})))
-    }.await;
+        Ok(Json(serde_json::json!({
+            "application_id": id,
+            "major": definition.major,
+            "volume": definition.volume,
+            "loopback_port": definition.native_port,
+            "volume_bytes": volume_bytes,
+            "readiness": readiness,
+            "status": app.status,
+            "connections": connections,
+            "image_outdated": image_outdated,
+            "backup_egress": super::backup_egress(&state.store, &id).await?
+        })))
+    }
+    .await;
     match result {
         Ok(value) => crate::no_store(value.into_response()),
         Err(error) => failure(error),
@@ -758,6 +826,18 @@ struct Connect {
     /// new database with a generated name, as before the choice existed.
     #[serde(default)]
     database: Option<DatabaseChoice>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HostConnect {
+    name: String,
+    database: Option<DatabaseChoice>,
+}
+
+enum Client {
+    Application { id: String, variable: String },
+    Host(String),
 }
 
 #[derive(Deserialize)]
@@ -784,82 +864,160 @@ async fn connect<S: StateStore>(
     Path(id): Path<String>,
     Json(request): Json<Connect>,
 ) -> Response {
+    let client = Client::Application {
+        id: request.consumer_application_id,
+        variable: request.variable,
+    };
+    create_connection(state, id, client, request.database).await
+}
+
+async fn connect_host<S: StateStore>(
+    State(state): State<AppState<S>>,
+    Path(id): Path<String>,
+    Json(request): Json<HostConnect>,
+) -> Response {
+    create_connection(state, id, Client::Host(request.name), request.database).await
+}
+
+fn valid_host_client_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    name.len() <= 63
+        && matches!(bytes.next(), Some(b'a'..=b'z' | b'0'..=b'9'))
+        && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'))
+}
+
+async fn check_host_client(
+    store: &impl StateStore,
+    provider: &str,
+    name: &str,
+) -> Result<(), Error> {
+    if !valid_host_client_name(name) {
+        return Err(Error::Invalid(
+            "Use 1 to 63 lowercase ASCII letters, digits, hyphens or underscores for the Host client name. Start with a letter or digit".into(),
+        ));
+    }
+    if let Some(held) = CONNECTIONS.list(store).await?.into_iter().find(|c| {
+        c.database_application_id == provider
+            && c.host_client_name() == Some(name)
+            && c.status != "revoked"
+    }) {
+        if held.status == "failed" {
+            let reuse = if held.has_database() {
+                format!(" with --existing {}", held.database)
+            } else {
+                String::new()
+            };
+            return Err(Error::Conflict(format!(
+                "A failed connection holds Host client '{name}'. Disconnect it first, then reconnect{reuse}"
+            )));
+        }
+        return Err(Error::Conflict(format!(
+            "Host client '{name}' already has a connection on this server"
+        )));
+    }
+    Ok(())
+}
+
+async fn check_application(
+    store: &impl StateStore,
+    provider: &str,
+    application_id: &str,
+    variable: &str,
+) -> Result<bool, Error> {
+    if application_id.is_empty() {
+        return Err(Error::Invalid("Choose a consumer Application".into()));
+    }
+    if !valid_variable(variable) {
+        return Err(Error::Invalid(
+            "Choose a valid Application Variable name".into(),
+        ));
+    }
+    let consumer = store
+        .get_application(application_id)
+        .await?
+        .ok_or(Error::Missing)?;
+    if consumer.id == provider || DATABASES.exists(store, &consumer.id).await? {
+        return Err(Error::Invalid(
+            "Choose a consumer Application, not a database".into(),
+        ));
+    }
+    if store.get_env(&consumer.id, variable).await?.is_some()
+        || managed_variable(store, &consumer.id, variable).await?
+    {
+        if let Some(held) = CONNECTIONS.list(store).await?.into_iter().find(|c| {
+            c.status == "failed"
+                && c.application_id() == Some(consumer.id.as_str())
+                && c.variable == variable
+        }) {
+            let holder = store
+                .get_application(&held.database_application_id)
+                .await?
+                .map_or(held.database_application_id, |app| app.name);
+            return Err(Error::Conflict(format!(
+                "A failed connection to {holder} holds {}. Disconnect it, then connect again",
+                variable
+            )));
+        }
+        return Err(Error::Conflict(
+            "That Variable already has a value or a managed connection. Choose another name".into(),
+        ));
+    }
+    if consumer.runtime.is_external() {
+        return Err(Error::Invalid(
+            "An External Application runs outside the Platform and cannot receive a database connection".into(),
+        ));
+    }
+    let Runtime::Native(definition) = &consumer.runtime else {
+        return Ok(false);
+    };
+    if !crate::native::capabilities().managed_postgres {
+        return Err(Error::Invalid(
+            "managed PostgreSQL connections for native Applications are unavailable on this Host"
+                .into(),
+        ));
+    }
+    let name = crate::native::identity::AccountName::parse(&definition.account)
+        .map_err(|e| Error::Invalid(e.to_string()))?;
+    let account =
+        crate::native::identity::resolve(&name).map_err(|e| Error::Invalid(e.to_string()))?;
+    crate::connectivity::NativeEndpoint::new(
+        &consumer.id,
+        &account,
+        "database",
+        5432,
+        crate::ports::FIRST,
+    )
+    .map_err(|e| Error::Invalid(e.to_string()))?;
+    Ok(true)
+}
+
+async fn create_connection<S: StateStore>(
+    state: AppState<S>,
+    id: String,
+    client: Client,
+    choice: Option<DatabaseChoice>,
+) -> Response {
     let result = async {
         let _namespace = state.dns_records.lock_namespace().await;
         let _write = CONNECTION_WRITE.lock().await;
         let (_, provider) = database(&state.store, &id).await?;
         if provider.status != "running" {
             return Err(Error::Conflict(
-                "Start PostgreSQL before connecting an Application".into(),
+                "Start PostgreSQL before creating a connection".into(),
             ));
         }
-        if !valid_variable(&request.variable) {
-            return Err(Error::Invalid(
-                "Choose a valid Application Variable name".into(),
-            ));
-        }
-        let consumer = state
-            .store
-            .get_application(&request.consumer_application_id)
-            .await?
-            .ok_or(Error::Missing)?;
-        if consumer.id == id || DATABASES.exists(&state.store, &consumer.id).await? {
-            return Err(Error::Invalid(
-                "Choose a consumer Application, not a database".into(),
-            ));
-        }
-        if state
-            .store
-            .get_env(&consumer.id, &request.variable)
-            .await?
-            .is_some()
-            || managed_variable(&state.store, &consumer.id, &request.variable).await?
-        {
-            if let Some(held) = CONNECTIONS.list(&state.store).await?.into_iter().find(|c| {
-                c.status == "failed"
-                    && c.consumer_application_id == consumer.id
-                    && c.variable == request.variable
-            }) {
-                let holder = state
-                    .store
-                    .get_application(&held.database_application_id)
-                    .await?
-                    .map_or(held.database_application_id, |app| app.name);
-                return Err(Error::Conflict(format!(
-                    "A failed connection to {holder} holds {}. Disconnect it, then connect again",
-                    request.variable
-                )));
+        let (consumer_application_id, variable, native, host_client) = match client {
+            Client::Application { id: app_id, variable } => {
+                let native = check_application(&state.store, &id, &app_id, &variable).await?;
+                (app_id, variable, native, None)
             }
-            return Err(Error::Conflict(
-                "That Variable already has a value or a managed connection. Choose another name"
-                    .into(),
-            ));
-        }
-        if consumer.runtime.is_external() {
-            return Err(Error::Invalid(
-                "An External Application runs outside the Platform and cannot receive a database connection".into(),
-            ));
-        }
-        let native = matches!(consumer.runtime, Runtime::Native(_));
-        if native && !crate::native::capabilities().managed_postgres {
-            return Err(Error::Invalid("managed PostgreSQL connections for native Applications are unavailable on this Host".into()));
-        }
-        if let Runtime::Native(definition) = &consumer.runtime {
-            let name = crate::native::identity::AccountName::parse(&definition.account)
-                .map_err(|e| Error::Invalid(e.to_string()))?;
-            let account = crate::native::identity::resolve(&name)
-                .map_err(|e| Error::Invalid(e.to_string()))?;
-            crate::connectivity::NativeEndpoint::new(
-                &consumer.id,
-                &account,
-                "database",
-                5432,
-                crate::ports::FIRST,
-            )
-            .map_err(|e| Error::Invalid(e.to_string()))?;
-        }
+            Client::Host(name) => {
+                check_host_client(&state.store, &id, &name).await?;
+                (String::new(), String::new(), false, Some(name))
+            }
+        };
         let token = format!("{:024x}", rand::random::<u128>());
-        let (database_name, owner) = match request.database {
+        let (database_name, owner) = match choice {
             None => (format!("db_{token}"), None),
             Some(DatabaseChoice::New(name)) => {
                 if !valid_database_name(&name) {
@@ -892,8 +1050,9 @@ async fn connect<S: StateStore>(
         let c = Connection {
             id: token.clone(),
             database_application_id: id.clone(),
-            consumer_application_id: consumer.id,
-            variable: request.variable,
+            consumer_application_id,
+            host_client,
+            variable,
             database: database_name,
             role: format!("role_{token}"),
             password: secret(),
@@ -962,10 +1121,8 @@ async fn disconnect<S: StateStore>(
         if c.status == "revoked" {
             return Err(Error::Conflict("This connection is already revoked".into()));
         }
-        if let Some(consumer) = state
-            .store
-            .get_application(&c.consumer_application_id)
-            .await?
+        if let Some(id) = c.application_id()
+            && let Some(consumer) = state.store.get_application(id).await?
             && matches!(consumer.runtime, Runtime::Container)
         {
             for (_, container) in crate::apps::containers_of(&consumer) {
@@ -1082,17 +1239,7 @@ async fn receive_upload<S: StateStore>(
                 .await?;
             remember_import(
                 &state.store,
-                &Import {
-                    task_id: task_id.clone(),
-                    database_application_id: app.id.clone(),
-                    connection_id: checked.connection_id,
-                    consumer_application_id: checked.consumer_application_id,
-                    file_name,
-                    file_bytes,
-                    created_at: audit::timestamp(),
-                    imported_objects: None,
-                    database: Some(checked.database),
-                },
+                &checked.into_import(&app.id, &task_id, file_name, file_bytes),
             )
             .await?;
             Ok::<_, Error>(operation)
@@ -1193,6 +1340,7 @@ mod tests {
             id: "one".into(),
             database_application_id: "db".into(),
             consumer_application_id: "app".into(),
+            host_client: None,
             variable: "DATABASE_URL".into(),
             database: "db_one".into(),
             role: "role_one".into(),

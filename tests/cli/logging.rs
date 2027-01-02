@@ -164,3 +164,191 @@ fn explicit_log_format_wins_on_either_side_of_serve() {
     let event: serde_json::Value = serde_json::from_str(&line).unwrap();
     assert_eq!(event["target"], "hatago");
 }
+
+async fn serve_db_api(dir: &TempDir, api: axum::Router) -> tokio::task::JoinHandle<()> {
+    use serde_json::json;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let config = json!({
+        "api_base_url": format!("http://{}", listener.local_addr().unwrap()),
+        "api_key": "fixture"
+    });
+    std::fs::write(dir.0.join("config.json"), config.to_string()).unwrap();
+    tokio::spawn(async move { axum::serve(listener, api).await.unwrap() })
+}
+
+async fn run_db(dir: &TempDir, args: &[&str]) -> std::process::Output {
+    let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_hatago"));
+    cmd.arg("-D")
+        .arg(&dir.0)
+        .arg("db")
+        .args(args)
+        .kill_on_drop(true)
+        .env("RUST_LOG", "debug")
+        .env("NO_PROXY", "*");
+    tokio::time::timeout(Duration::from_secs(10), cmd.output())
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn postgres_app_connect_reports_the_failed_variable_task() {
+    use axum::{
+        Json, Router,
+        routing::{get, post},
+    };
+    use serde_json::json;
+
+    let dir = TempDir::new("app-connect");
+    let api = Router::new()
+        .route(
+            "/apps",
+            get(async || {
+                Json(json!([
+                    {"id": "db1", "name": "main", "managed_postgres": {"major": 18}},
+                    {"id": "app1", "name": "worker"}
+                ]))
+            }),
+        )
+        .route(
+            "/databases/db1/connections",
+            post(async || Json(json!({"connection_id": "current", "task_id": "connect"}))),
+        )
+        .route(
+            "/events",
+            get(async || {
+                Json(json!([
+                    {"id": "connect", "status": "completed"},
+                    {"id": "apply", "status": "failed", "error": {"error": "DATABASE_URL already exists"}}
+                ]))
+            }),
+        )
+        .route(
+            "/databases/db1",
+            get(async || {
+                Json(json!({"connections": [{
+                    "id": "current", "kind": "application", "consumer_application_id": "app1",
+                    "variable": "DATABASE_URL", "status": "failed", "task_id": "apply"
+                }]}))
+            }),
+        );
+    let server = serve_db_api(&dir, api).await;
+    let output = run_db(&dir, &["connect", "main", "--app", "worker"]).await;
+    server.abort();
+
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("DATABASE_URL already exists"), "{stderr}");
+}
+
+#[tokio::test]
+async fn postgres_host_client_stdout_only_reveals_the_url_on_request() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    use axum::{
+        Json, Router,
+        extract::State,
+        routing::{delete, get, post},
+    };
+    use serde_json::{Value, json};
+
+    let dir = TempDir::new("host-client");
+    let db = async |args: &[&str]| {
+        let output = run_db(&dir, args).await;
+        assert!(output.status.success(), "db {args:?} failed");
+        String::from_utf8(output.stdout).unwrap()
+    };
+
+    let api = Router::new()
+        .route(
+            "/apps",
+            get(async || {
+                Json(json!([{
+                    "id": "db1", "name": "main", "managed_postgres": {"major": 18}
+                }]))
+            }),
+        )
+        .route(
+            "/databases/db1/host-connections",
+            post(async |Json(body): Json<Value>| {
+                assert_eq!(
+                    body,
+                    json!({"name": "worker", "database": {"existing": "jobs"}})
+                );
+                Json(json!({"connection_id": "current", "task_id": "connect"}))
+            }),
+        )
+        .route(
+            "/events",
+            get(async || {
+                Json(json!([
+                    {"id": "connect", "status": "completed"},
+                    {"id": "disconnect", "status": "completed"}
+                ]))
+            }),
+        )
+        .route(
+            "/databases/db1",
+            get(async |State(revoked): State<Arc<AtomicBool>>| {
+                let status = if revoked.load(Ordering::Relaxed) {
+                    "revoked"
+                } else {
+                    "ready"
+                };
+                Json(json!({
+                    "major": 18, "volume": "data", "status": "running", "readiness": "healthy",
+                    "loopback_port": 29543,
+                    "connections": [
+                        {"id": "previous", "host_client": "worker", "status": "revoked"},
+                        {
+                            "id": "current", "kind": "host_client", "host_client": "worker",
+                            "consumer_application_id": "", "variable": "", "database": "jobs",
+                            "status": status, "task_id": null
+                        }
+                    ]
+                }))
+            }),
+        )
+        .route(
+            "/databases/db1/connections/current/reveal",
+            post(async || Json(json!({"url": "postgresql://worker@127.0.0.1:29543/jobs"}))),
+        )
+        .route(
+            "/databases/db1/connections/current",
+            delete(async |State(revoked): State<Arc<AtomicBool>>| {
+                revoked.store(true, Ordering::Relaxed);
+                Json(json!({"task_id": "disconnect"}))
+            }),
+        )
+        .with_state(Arc::new(AtomicBool::new(false)));
+    let server = serve_db_api(&dir, api).await;
+
+    let connected = db(&[
+        "connect",
+        "main",
+        "--host-client",
+        "worker",
+        "--existing",
+        "jobs",
+    ])
+    .await;
+    assert!(connected.contains("Connected host client 'worker' to 'main' on 127.0.0.1:29543"));
+    assert!(connected.contains("hatago db url main --host-client worker"));
+    let shown = db(&["show", "main"]).await;
+    assert!(shown.contains("Volume:     data\nLoopback:   127.0.0.1:29543"));
+    assert!(shown.split_whitespace().collect::<Vec<_>>().ends_with(&[
+        "CONSUMER", "TARGET", "DATABASE", "STATUS", "worker", "host", "client", "jobs", "ready"
+    ]));
+    let url = db(&["url", "main", "--host-client", "worker"]).await;
+    assert!(url == "postgresql://worker@127.0.0.1:29543/jobs\n");
+    let disconnected = db(&["disconnect", "main", "--host-client", "worker"]).await;
+    assert!(disconnected.contains("Disconnected host client 'worker' from 'main'"));
+    for output in [connected, shown, disconnected] {
+        assert!(!output.contains("postgresql://"));
+    }
+    server.abort();
+}

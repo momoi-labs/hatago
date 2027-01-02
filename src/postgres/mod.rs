@@ -3,6 +3,8 @@
 pub(crate) mod api;
 pub(crate) mod backups;
 pub(crate) mod backups_api;
+#[cfg(test)]
+mod host_client_tests;
 mod progress;
 #[cfg(test)]
 mod progress_tests;
@@ -197,6 +199,8 @@ pub(crate) struct Connection {
     pub id: String,
     pub database_application_id: String,
     pub consumer_application_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_client: Option<String>,
     pub variable: String,
     pub database: String,
     pub role: String,
@@ -227,6 +231,23 @@ impl Keyed for Connection {
 }
 
 impl Connection {
+    pub(crate) fn is_host_client(&self) -> bool {
+        self.host_client.is_some()
+    }
+
+    pub(crate) fn host_client_name(&self) -> Option<&str> {
+        self.host_client.as_deref()
+    }
+
+    pub(crate) fn application_id(&self) -> Option<&str> {
+        (!self.is_host_client() && !self.consumer_application_id.is_empty())
+            .then_some(self.consumer_application_id.as_str())
+    }
+
+    pub(crate) fn uses_loopback(&self) -> bool {
+        self.native || self.is_host_client()
+    }
+
     /// Whether its database is on the server, as far as the Platform knows.
     pub(crate) fn has_database(&self) -> bool {
         self.database_made.unwrap_or(self.status != "failed")
@@ -564,6 +585,8 @@ pub(crate) struct Import {
     pub database_application_id: String,
     pub connection_id: String,
     pub consumer_application_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_client: Option<String>,
     pub file_name: String,
     pub file_bytes: u64,
     pub created_at: String,
@@ -822,8 +845,7 @@ pub(crate) fn redact(text: &str, secrets: &[String]) -> String {
 
 pub async fn active_reference(store: &impl StateStore, id: &str) -> Result<bool, StoreError> {
     Ok(CONNECTIONS.list(store).await?.iter().any(|c| {
-        c.status != "revoked"
-            && (c.database_application_id == id || c.consumer_application_id == id)
+        c.status != "revoked" && (c.database_application_id == id || c.application_id() == Some(id))
     }))
 }
 
@@ -837,7 +859,7 @@ pub async fn managed_variable(
             .list(store)
             .await?
             .iter()
-            .any(|c| c.status != "revoked" && c.consumer_application_id == id && c.variable == key))
+            .any(|c| c.status != "revoked" && c.application_id() == Some(id) && c.variable == key))
 }
 
 pub async fn reserved_ports(store: &impl StateStore) -> Result<Vec<u16>, StoreError> {
@@ -866,8 +888,6 @@ pub async fn backup_egress(store: &impl StateStore, id: &str) -> Result<bool, St
     }
 }
 
-/// Database transport is separate from HTTP Publication. Only a validated
-/// Native Application reference enables this loopback-only socket.
 pub async fn native_publication(
     store: &impl StateStore,
     id: &str,
@@ -987,12 +1007,12 @@ pub(crate) async fn connection(
 }
 
 pub(crate) fn url(connection: &Connection, definition: &Database) -> Result<String, Error> {
-    let endpoint = if connection.native {
+    let endpoint = if connection.uses_loopback() {
         format!(
             "127.0.0.1:{}",
             definition
                 .native_port
-                .ok_or_else(|| Error::Conflict("Native database endpoint is not ready".into()))?
+                .ok_or_else(|| Error::Conflict("Loopback database endpoint is not ready".into()))?
         )
     } else {
         format!("{}:5432", container(&definition.application_id))
@@ -1199,13 +1219,10 @@ pub(crate) async fn run<S: StateStore>(
     if let Err(error) = &result {
         match &operation {
             Operation::Connect { connection_id } | Operation::ApplyVariable { connection_id } => {
-                let _write = CONNECTION_WRITE.lock().await;
-                if let Ok(Some(mut c)) = CONNECTIONS.get(&state.store, connection_id).await
-                    && c.status != "revoking"
-                    && c.status != "revoked"
+                if let Ok(Some(provider)) = fail_connection(&state.store, connection_id).await
+                    && matches!(operation, Operation::Connect { .. })
                 {
-                    c.status = "failed".into();
-                    let _ = CONNECTIONS.upsert(&state.store, &c).await;
+                    let _ = sync_provider(state, &provider).await;
                 }
             }
             Operation::RestoreBackup { id, .. } => {
@@ -1315,7 +1332,7 @@ async fn execute<S: StateStore>(state: &AppState<S>, operation: Operation) -> Re
             let (_, provider) = database(store, &c.database_application_id).await?;
             if provider.status != "running" {
                 return Err(Error::Conflict(
-                    "Start PostgreSQL before connecting an Application".into(),
+                    "Start PostgreSQL before creating a connection".into(),
                 ));
             }
             wait_ready(state, &provider.id).await?;
@@ -1340,6 +1357,10 @@ async fn execute<S: StateStore>(state: &AppState<S>, operation: Operation) -> Re
                 return Ok(());
             }
             sync_network(state, &provider.id).await?;
+            if c.is_host_client() {
+                finish_connection(store, &connection_id, true).await?;
+                return Ok(());
+            }
             step(
                 state,
                 "consumer",
@@ -1364,6 +1385,10 @@ async fn execute<S: StateStore>(state: &AppState<S>, operation: Operation) -> Re
             Ok(())
             }).await?;
             sync_network(state, &provider.id).await?;
+            if c.is_host_client() {
+                finish_connection(store, &connection_id, false).await?;
+                return Ok(());
+            }
             step(
                 state,
                 "consumer",
@@ -1381,7 +1406,7 @@ async fn execute<S: StateStore>(state: &AppState<S>, operation: Operation) -> Re
                 .ok_or(Error::Missing)?;
             let (definition, _) = database(store, &c.database_application_id).await?;
             let consumer = store
-                .get_application(&c.consumer_application_id)
+                .get_application(c.application_id().ok_or(Error::Missing)?)
                 .await?
                 .ok_or(Error::Missing)?;
             let value = if matches!(c.status.as_str(), "revoking" | "revoked") {
@@ -1449,7 +1474,7 @@ async fn execute<S: StateStore>(state: &AppState<S>, operation: Operation) -> Re
                     .await
                     .map_err(|e| Error::Runtime(e.to_string()))?;
             }
-            if finish_variable(store, &connection_id, value.is_some()).await? {
+            if finish_connection(store, &connection_id, value.is_some()).await? {
                 queue_variable(state, &c).await?;
             }
             Ok(())
@@ -1611,6 +1636,19 @@ async fn execute<S: StateStore>(state: &AppState<S>, operation: Operation) -> Re
     Ok(())
 }
 
+async fn fail_connection(store: &impl StateStore, id: &str) -> Result<Option<String>, Error> {
+    let _write = CONNECTION_WRITE.lock().await;
+    let mut c = CONNECTIONS.get(store, id).await?.ok_or(Error::Missing)?;
+    let reconcile = c.uses_loopback()
+        && c.has_database()
+        && matches!(c.status.as_str(), "applying" | "revoking");
+    if !matches!(c.status.as_str(), "revoking" | "revoked") {
+        c.status = "failed".into();
+        CONNECTIONS.upsert(store, &c).await?;
+    }
+    Ok(reconcile.then_some(c.database_application_id))
+}
+
 async fn mark_applying(store: &impl StateStore, id: &str) -> Result<bool, Error> {
     let _write = CONNECTION_WRITE.lock().await;
     let mut c = CONNECTIONS.get(store, id).await?.ok_or(Error::Missing)?;
@@ -1631,11 +1669,15 @@ async fn mark_sql_revoked(store: &impl StateStore, id: &str) -> Result<(), Error
 }
 
 /// True means a revocation accepted during consumer redeploy needs cleanup.
-async fn finish_variable(store: &impl StateStore, id: &str, applied: bool) -> Result<bool, Error> {
+async fn finish_connection(
+    store: &impl StateStore,
+    id: &str,
+    applied: bool,
+) -> Result<bool, Error> {
     let _write = CONNECTION_WRITE.lock().await;
     let mut c = CONNECTIONS.get(store, id).await?.ok_or(Error::Missing)?;
-    if applied && matches!(c.status.as_str(), "revoking" | "revoked") {
-        return Ok(true);
+    if applied && c.status != "applying" {
+        return Ok(matches!(c.status.as_str(), "revoking" | "revoked"));
     }
     if !applied && !c.sql_revoked {
         // Connect may have queued this cleanup before Disconnect reaches SQL.
@@ -1654,7 +1696,7 @@ async fn queue_variable<S: StateStore>(
     let _write = CONNECTION_WRITE.lock().await;
     let app = state
         .store
-        .get_application(&connection.consumer_application_id)
+        .get_application(connection.application_id().ok_or(Error::Missing)?)
         .await?
         .ok_or(Error::Missing)?;
     // This consumer work is a child of the provider task. Reusing its event
@@ -1690,19 +1732,18 @@ async fn sync_provider<S: StateStore>(state: &AppState<S>, id: &str) -> Result<(
         .await?
         .into_iter()
         .filter(|c| {
-            c.database_application_id == id
-                && !matches!(c.status.as_str(), "revoking" | "revoked" | "failed")
+            c.database_application_id == id && matches!(c.status.as_str(), "applying" | "ready")
         })
         .collect();
     let consumers: BTreeSet<_> = references
         .iter()
-        .filter(|c| !c.native)
-        .map(|c| c.consumer_application_id.clone())
+        .filter(|c| !c.uses_loopback())
+        .filter_map(|c| c.application_id().map(str::to_owned))
         .collect();
     app.network_policy = NetworkPolicy::Private {
         consumers: consumers.into_iter().collect(),
     };
-    let needs_loopback = references.iter().any(|c| c.native);
+    let needs_loopback = references.iter().any(Connection::uses_loopback);
     if needs_loopback && definition.native_port.is_none() {
         let mut taken: BTreeSet<_> = state
             .store
@@ -1836,11 +1877,13 @@ async fn import<S: StateStore>(
                 }
                 // The consumer may be running: what it writes during a restore is
                 // the Operator's to manage, as with any client of the database.
-                state
-                    .store
-                    .get_application(&c.consumer_application_id)
-                    .await?
-                    .ok_or(Error::Missing)?;
+                if let Some(id) = c.application_id() {
+                    state
+                        .store
+                        .get_application(id)
+                        .await?
+                        .ok_or(Error::Missing)?;
+                }
                 Ok(())
             },
         )
@@ -1997,6 +2040,7 @@ mod tests {
             id: "reference".into(),
             database_application_id: "provider".into(),
             consumer_application_id: "consumer".into(),
+            host_client: None,
             variable: "DATABASE_URL".into(),
             database: "db_fixture".into(),
             role: "role_fixture".into(),
@@ -2265,7 +2309,7 @@ mod tests {
                 .unwrap();
             // These are the late completions after SQL or a consumer redeploy.
             assert!(!mark_applying(&store, "reference").await.unwrap());
-            assert!(finish_variable(&store, "reference", true).await.unwrap());
+            assert!(finish_connection(&store, "reference", true).await.unwrap());
             assert_eq!(
                 CONNECTIONS
                     .get(&store, "reference")
@@ -2912,6 +2956,7 @@ mod tests {
                     database_application_id: "provider".into(),
                     connection_id: "reference".into(),
                     consumer_application_id: "consumer".into(),
+                    host_client: None,
                     file_name: "a.dump".into(),
                     file_bytes: 1,
                     created_at: format!("2026-10-16T10:{n:02}:00Z"),
